@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}SWAPBUDGET{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            display: ['"Barlow Condensed"', 'Impact', 'sans-serif'],
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+          },
+          colors: {
+            paper: '#0A0A0B',
+            card: '#141417',
+            ink: '#F5F5F7',
+            muted: '#8E8E98',
+            line: '#26262C',
+            rust: '#C6FF00',
+            rustDark: '#A8DC00',
+            olive: '#34D399',
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="min-h-screen bg-paper pb-24 font-sans text-ink antialiased">
+  <header class="sticky top-0 z-30 border-b border-line bg-paper/95 backdrop-blur">
+    <div class="mx-auto flex max-w-2xl items-center justify-between px-4 py-3">
+      <a href="{{ url_for('dashboard') }}" class="flex items-center gap-2 font-display text-2xl font-extrabold uppercase tracking-wider text-ink">
+        <span class="inline-block h-3 w-3 rounded-sm bg-rust"></span>
+        SwapBudget
+      </a>
+      {% if current_user.is_authenticated %}
+      <div class="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider">
+        <a href="{{ url_for('onboarding') }}" class="rounded-lg border border-line bg-card px-3 py-1.5 text-ink hover:border-rust">
+          Targets
+        </a>
+        <form method="post" action="{{ url_for('auth.logout') }}">
+          <button class="rounded-lg px-2.5 py-1.5 text-muted hover:text-ink">
+            Out
+          </button>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-2xl px-4 pt-5">
+    {% for cat, msg in get_flashed_messages(with_categories=true) %}
+      <div class="mb-4 rounded-xl border border-line bg-card px-4 py-3 text-xs font-semibold uppercase tracking-wide {{ 'text-red-400' if cat == 'error' else 'text-rust' }}">
+        {{ msg }}
+      </div>
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+
+  {% if current_user.is_authenticated %}
+  <nav class="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-paper/95 backdrop-blur">
+    <div class="mx-auto flex max-w-2xl items-center justify-between px-6 py-2.5 text-[11px] font-bold uppercase tracking-widest">
+      <a href="{{ url_for('dashboard') }}" class="flex flex-col items-center gap-0.5 text-ink hover:text-rust">
+        <span>Today</span>
+      </a>
+      <a href="{{ url_for('weekly_recap') }}" class="flex flex-col items-center gap-0.5 text-muted hover:text-rust">
+        <span>Recap</span>
+      </a>
+      <a href="{{ url_for('onboarding') }}" class="flex flex-col items-center gap-0.5 text-muted hover:text-rust">
+        <span>Plan</span>
+      </a>
+      <button type="button" onclick="openLogger('Dinner')" class="flex h-11 w-11 items-center justify-center rounded-xl bg-rust text-2xl font-extrabold text-paper hover:bg-rustDark">
+        +
+      </button>
+    </div>
+  </nav>
+  {% endif %}
+</body>
+</html>

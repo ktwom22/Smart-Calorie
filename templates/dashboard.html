@@ -1,0 +1,679 @@
+{% extends "base.html" %}
+{% block title %}Today · SwapBudget{% endblock %}
+
+{% block content %}
+{% set safe_budget = budget.daily_budget if budget.daily_budget else 1 %}
+{% set raw_pct = (spent / safe_budget * 100) %}
+{% set pct = (100 if raw_pct > 100 else (0 if raw_pct < 0 else raw_pct)) | round(0) %}
+{% set protein_target = ((budget.daily_budget * 0.25) / 4) | round(0) | int %}
+{% set saved_total = entries | sum(attribute='saved_calories_next_time') %}
+{% set water_pct = (100 if (water_oz / (water_goal_oz or 64) * 100) > 100 else (water_oz / (water_goal_oz or 64) * 100)) | round(0) %}
+
+<!-- Week strip -->
+<section class="rounded-2xl border border-line bg-card px-4 py-3.5">
+  <div class="grid grid-cols-7 text-center text-xs">
+    {% for d in ['S','M','T','W','T','F','S'] %}
+      <div class="flex flex-col items-center gap-1.5">
+        <span class="font-bold uppercase tracking-wider text-muted">{{ d }}</span>
+        <span class="flex h-8 w-8 items-center justify-center rounded-lg tabular-nums {{ 'border-2 border-rust font-extrabold text-rust' if loop.index0 == 2 else 'border border-line text-muted' }}">
+          {{ 27 + loop.index0 }}
+        </span>
+      </div>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- Calories summary -->
+<section class="mt-4 rounded-2xl border border-line bg-card p-5">
+  <div class="flex items-baseline justify-between">
+    <div>
+      <div class="text-[11px] font-bold uppercase tracking-[0.2em] text-muted">Calories</div>
+      <div class="mt-1 flex items-baseline gap-2">
+        <span class="font-display text-4xl font-extrabold text-ink tabular-nums">{{ spent }}</span>
+        <span class="text-sm text-muted tabular-nums">/ {{ budget.daily_budget }} kcal</span>
+      </div>
+    </div>
+    <div class="text-right">
+      <span class="font-display text-2xl font-extrabold tabular-nums {{ 'text-red-400' if remaining < 0 else 'text-rust' }}">{{ remaining }}</span>
+      <span class="text-[11px] font-bold uppercase tracking-wider text-muted">left</span>
+    </div>
+  </div>
+  <div class="mt-3 h-2 w-full overflow-hidden rounded-full bg-paper">
+    <div class="h-full rounded-full {{ 'bg-red-400' if remaining < 0 else 'bg-rust' }}" style="width: {{ pct }}%"></div>
+  </div>
+</section>
+
+<!-- Macro, swap & water strip -->
+<section class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+  <div class="rounded-2xl border border-line bg-card p-4">
+    <div class="grid grid-cols-3 gap-3 text-left">
+      <div>
+        <div class="text-[10px] font-bold uppercase tracking-widest text-muted">Protein</div>
+        <div class="mt-0.5 text-sm font-bold text-ink tabular-nums">{{ protein_logged | default(0) }}g <span class="font-normal text-muted">/ {{ protein_target }}</span></div>
+        <div class="mt-2 h-1.5 rounded-full bg-paper"><div class="h-full rounded-full bg-olive" style="width: 35%"></div></div>
+      </div>
+      <div>
+        <div class="text-[10px] font-bold uppercase tracking-widest text-muted">Swap Upside</div>
+        <div class="mt-0.5 text-sm font-bold text-rust tabular-nums">{{ saved_total }} kcal</div>
+        <div class="mt-2 h-1.5 rounded-full bg-paper"><div class="h-full rounded-full bg-rust" style="width: 45%"></div></div>
+      </div>
+      <div>
+        <div class="text-[10px] font-bold uppercase tracking-widest text-muted">Locked</div>
+        <div class="mt-0.5 text-sm font-bold text-ink tabular-nums">{{ entries | length }}</div>
+        <div class="mt-2 h-1.5 rounded-full bg-paper"><div class="h-full rounded-full bg-ink" style="width: 60%"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Water tracker card -->
+  <div class="rounded-2xl border border-line bg-card p-4">
+    <div class="flex items-center justify-between gap-2">
+      <div>
+        <div class="text-[10px] font-bold uppercase tracking-widest text-muted">Hydration</div>
+        <div class="mt-0.5 text-sm font-bold text-ink tabular-nums">{{ water_oz }} <span class="font-normal text-muted">/ {{ water_goal_oz }} oz</span></div>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <form method="post" action="{{ url_for('log_water') }}">
+          <input type="hidden" name="oz" value="8">
+          <button class="rounded-lg border border-line bg-paper px-2.5 py-1 text-xs font-bold text-ink hover:border-rust">+8 oz</button>
+        </form>
+        <form method="post" action="{{ url_for('log_water') }}">
+          <input type="hidden" name="oz" value="16">
+          <button class="rounded-lg bg-rust px-2.5 py-1 text-xs font-extrabold text-paper hover:bg-rustDark">+16 oz</button>
+        </form>
+        {% if water_oz > 0 %}
+        <form method="post" action="{{ url_for('log_water') }}">
+          <input type="hidden" name="action" value="undo">
+          <button title="Undo last water log" class="rounded-lg border border-line px-2 py-1 text-xs text-muted hover:text-ink">Undo</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    <div class="mt-2.5 h-1.5 rounded-full bg-paper">
+      <div class="h-full rounded-full bg-olive" style="width: {{ water_pct }}%"></div>
+    </div>
+  </div>
+</section>
+
+<!-- Meals list -->
+<section class="mt-6">
+  <div class="mb-2.5 flex items-center justify-between px-1">
+    <h2 class="font-display text-xl font-extrabold uppercase tracking-wider text-ink">Sessions</h2>
+    <a href="{{ url_for('weekly_recap') }}" class="text-xs font-bold uppercase tracking-wider text-rust hover:underline">7-day recap</a>
+  </div>
+
+  <div class="space-y-2.5">
+    {% for slot in ['Breakfast', 'Lunch', 'Dinner', 'Snacks'] %}
+      {% set slot_cal = slot_totals.get(slot, 0) %}
+      <div class="flex items-center justify-between rounded-2xl border border-line bg-card px-4 py-3.5">
+        <div class="flex items-center gap-3">
+          <span class="flex h-9 w-9 items-center justify-center rounded-xl bg-paper font-display text-lg font-extrabold text-rust">
+            {{ slot[0] }}
+          </span>
+          <div>
+            <div class="text-sm font-bold uppercase tracking-wide text-ink">{{ slot }}</div>
+            <div class="text-xs text-muted tabular-nums">{{ slot_cal }} kcal locked</div>
+          </div>
+        </div>
+        <button type="button" onclick="openLogger('{{ slot }}')"
+                class="rounded-lg bg-rust px-4 py-1.5 text-xs font-extrabold uppercase tracking-wider text-paper hover:bg-rustDark">
+          Log
+        </button>
+      </div>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- Today's Locked Ledger -->
+<section id="ledger" class="mt-6 rounded-2xl border border-line bg-card p-5">
+  <div class="flex items-center justify-between">
+    <h2 class="font-display text-xl font-extrabold uppercase tracking-wider text-ink">Locked Ledger</h2>
+    <span class="text-[11px] font-bold uppercase tracking-widest text-muted">Immutable</span>
+  </div>
+  <div class="mt-3 divide-y divide-line">
+    {% for row in ledger_rows %}
+      {% set e = row.entry %}
+      <div class="py-3.5">
+        <div class="flex items-start justify-between gap-3 text-sm">
+          <div>
+            <span class="font-bold text-ink">{{ e.name }}</span>
+            <span class="ml-1.5 rounded-md bg-paper px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-muted">{{ row.slot }}</span>
+            {% if e.venue_name %}
+              <span class="ml-1 text-xs text-muted">· {{ e.venue_name }}</span>
+            {% endif %}
+          </div>
+          <span class="shrink-0 font-bold text-olive tabular-nums">{{ e.calories }} kcal</span>
+        </div>
+
+        {% if row.swap_options %}
+          <div class="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            {% for opt in row.swap_options %}
+              <div class="rounded-xl border border-line bg-paper px-3 py-2 text-xs">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-bold text-ink">{{ opt.label }}</span>
+                  <span class="shrink-0 font-extrabold text-rust tabular-nums">-{{ opt.saved_calories }} kcal</span>
+                </div>
+                {% if opt.detail %}<div class="mt-0.5 text-muted">{{ opt.detail }}</div>{% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        {% elif row.clean_swap %}
+          <p class="mt-1.5 text-xs text-muted">Next time: {{ row.clean_swap }}</p>
+        {% endif %}
+      </div>
+    {% else %}
+      <p class="py-3 text-sm text-muted">No entries locked today. Tap Log on any session.</p>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- Logger Sheet Modal -->
+<div id="logger-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-black/75 sm:items-center sm:p-4">
+  <div class="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-line bg-paper p-5 sm:rounded-3xl">
+    <div class="flex items-center justify-between">
+      <button type="button" onclick="closeLogger()" class="rounded-lg border border-line bg-card px-3 py-1.5 text-xs font-bold uppercase tracking-wider">
+        Back
+      </button>
+      <span id="logger-slot-label" class="font-display text-2xl font-extrabold uppercase tracking-wider text-ink">Breakfast</span>
+      <button type="button" onclick="detectVenue()" class="rounded-lg border border-line bg-card px-3 py-1.5 text-xs font-bold uppercase tracking-wider">
+        GPS Venue
+      </button>
+    </div>
+
+    <!-- 4 quick tiles -->
+    <div class="mt-4 grid grid-cols-4 gap-2 text-center text-xs font-bold uppercase tracking-wider">
+      <button type="button" onclick="switchTab('manual')" class="rounded-xl border border-line bg-card p-3 text-ink hover:border-rust">AI Search</button>
+      <button type="button" onclick="switchTab('vision')" class="rounded-xl border border-line bg-card p-3 text-ink hover:border-rust">Meal scan</button>
+      <button type="button" onclick="switchTab('snack')" class="rounded-xl border border-line bg-card p-3 text-ink hover:border-rust">Barcode</button>
+      <button type="button" onclick="switchTab('quick')" class="rounded-xl border border-line bg-card p-3 text-ink hover:border-rust">Quick add</button>
+    </div>
+
+    <div id="venue-list" class="mt-2.5 flex flex-wrap gap-1.5"></div>
+
+    <!-- 1. Predictive AI Free-Type Manual Add -->
+    <div id="tab-manual" class="mt-4 space-y-3 rounded-2xl border border-line bg-card p-4">
+      <label class="block text-[11px] font-bold uppercase tracking-widest text-muted">
+        AI Predictive Food / Drink Search
+      </label>
+      <input id="manual-search" type="text" autocomplete="off"
+             oninput="runPredictiveSearch(this.value, 'manual-results', 'manual-search-status', selectManualFood)"
+             placeholder="Type sam adams, burrito, jersey mike, wings..."
+             class="w-full rounded-xl border border-line bg-paper px-3.5 py-2.5 text-sm text-ink focus:border-rust focus:outline-none">
+      <div id="manual-search-status" class="text-xs text-muted"></div>
+      <div id="manual-results" class="divide-y divide-line rounded-xl border border-line bg-paper"></div>
+
+      <div id="manual-swap-preview" class="hidden space-y-1.5 rounded-xl border border-line bg-paper p-3 text-xs">
+        <div class="font-bold uppercase tracking-wider text-rust">Swap options next time</div>
+        <div id="manual-swap-options" class="space-y-1"></div>
+      </div>
+
+      <form method="post" action="{{ url_for('log_custom') }}" class="space-y-3 pt-1">
+        <input type="hidden" name="mode" value="plate">
+        <input id="manual-slot" type="hidden" name="meal_slot" value="Breakfast">
+        <input id="manual-venue" type="hidden" name="venue_name" value="">
+        <input id="manual-swap" type="hidden" name="micro_swap" value="">
+        <input id="manual-swap-options-json" type="hidden" name="swap_options_json" value="[]">
+        <input id="manual-saved" type="hidden" name="saved_calories_next_time" value="0">
+        <input id="manual-title" name="title" required placeholder="Selected or custom food name"
+               class="w-full rounded-xl border border-line bg-paper px-3 py-2 text-sm font-medium text-ink">
+        <div class="grid grid-cols-4 gap-2 text-xs">
+          <label class="space-y-1">
+            <span class="text-muted">Qty</span>
+            <input id="manual-qty" type="number" step="0.5" min="0.5" value="1" oninput="recalcManual()"
+                   class="w-full rounded-xl border border-line bg-paper px-2.5 py-2 text-sm text-ink">
+          </label>
+          <label class="space-y-1">
+            <span class="text-muted">kcal</span>
+            <input id="manual-cal" name="calories" type="number" min="0" value="0"
+                   class="w-full rounded-xl border border-line bg-paper px-2.5 py-2 text-sm text-ink">
+          </label>
+          <label class="space-y-1">
+            <span class="text-muted">Protein g</span>
+            <input id="manual-pro" name="protein_g" type="number" step="0.1" min="0" value="0"
+                   class="w-full rounded-xl border border-line bg-paper px-2.5 py-2 text-sm text-ink">
+          </label>
+          <label class="space-y-1">
+            <span class="text-muted">Carbs / Fat</span>
+            <div id="manual-cf" class="rounded-xl border border-line bg-paper px-2.5 py-2 text-xs text-muted">0g / 0g</div>
+          </label>
+        </div>
+        <button class="w-full rounded-xl bg-rust py-2.5 text-xs font-extrabold uppercase tracking-widest text-paper hover:bg-rustDark">
+          Lock Food Entry
+        </button>
+      </form>
+    </div>
+
+    <!-- 2. Photo Scan -> Editable Ingredients & Swap Options -->
+    <div id="tab-vision" class="mt-4 hidden space-y-3 rounded-2xl border border-line bg-card p-4">
+      <div class="grid grid-cols-2 gap-2">
+        <select id="vision-mode" class="rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink">
+          <option value="plate">Home Plate</option>
+          <option value="restaurant">Restaurant Photo</option>
+          <option value="recipe">Recipe Photo</option>
+        </select>
+        <input id="venue_name" placeholder="Venue (optional)" class="rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink">
+      </div>
+      <div class="flex gap-2">
+        <input id="vision-photo" type="file" accept="image/*" capture="environment" class="block w-full text-xs text-muted">
+        <button type="button" onclick="analyzePhotoDraft()" class="shrink-0 rounded-xl bg-rust px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-paper hover:bg-rustDark">
+          Scan
+        </button>
+      </div>
+      <div id="vision-status" class="text-xs text-muted">Upload a photo to detect format options and editable ingredients.</div>
+
+      <div id="vision-builder" class="hidden space-y-3 border-t border-line pt-3">
+        <div id="vision-candidates" class="flex flex-wrap gap-1.5"></div>
+        <input id="vision-title" class="w-full rounded-xl border border-line bg-paper px-3 py-2 text-sm font-semibold text-ink" placeholder="Meal title">
+        <div id="vision-ingredients" class="space-y-2"></div>
+
+        <div class="rounded-xl border border-line bg-paper p-3">
+          <div class="text-[11px] font-bold uppercase tracking-widest text-muted">Add Missing Ingredient (AI Predictive)</div>
+          <div class="mt-1.5 flex gap-2">
+            <input id="ing-search" type="text" autocomplete="off"
+                   oninput="runPredictiveSearch(this.value, 'ing-results', 'ing-search-status', addIngredientFromCatalog)"
+                   placeholder="Type ingredient to add..."
+                   class="w-full rounded-lg border border-line bg-card px-3 py-2 text-sm text-ink">
+            <button type="button" onclick="estimateTypedIngredient()"
+                    class="shrink-0 rounded-lg border border-line bg-card px-3 py-2 text-xs font-bold uppercase tracking-wider text-ink hover:border-rust">
+              Estimate
+            </button>
+          </div>
+          <div id="ing-search-status" class="mt-1 text-xs text-muted"></div>
+          <div id="ing-results" class="mt-1.5 divide-y divide-line rounded-lg border border-line bg-card"></div>
+        </div>
+
+        <div id="vision-swap-options" class="space-y-1.5"></div>
+
+        <div class="flex items-center justify-between rounded-xl border border-line bg-paper px-3.5 py-2.5 text-sm">
+          <span id="vision-macros" class="text-xs text-muted tabular-nums">0g P · 0g C · 0g F</span>
+          <span id="vision-total" class="font-display text-xl font-extrabold text-olive tabular-nums">0 kcal</span>
+        </div>
+        <p id="vision-swap" class="text-xs text-muted"></p>
+        <button type="button" onclick="lockVisionMeal()" class="w-full rounded-xl bg-rust py-2.5 text-xs font-extrabold uppercase tracking-widest text-paper hover:bg-rustDark">
+          Lock Meal &amp; Ingredients
+        </button>
+      </div>
+    </div>
+
+    <!-- 3. Barcode camera + image decoder strip -->
+    <form id="tab-snack" method="post" action="{{ url_for('log_snack') }}" class="mt-4 hidden space-y-3 rounded-2xl border border-line bg-card p-4">
+      <input id="snack-slot" type="hidden" name="meal_slot" value="Snacks">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-[11px] font-bold uppercase tracking-widest text-muted">Camera Barcode Scan</span>
+        <div class="flex gap-1.5">
+          <button type="button" onclick="startBarcodeCamera()" class="rounded-lg border border-rust bg-paper px-3 py-1 text-xs font-bold text-rust">Start camera</button>
+          <button type="button" onclick="stopBarcodeCamera()" class="rounded-lg border border-line bg-card px-3 py-1 text-xs font-medium text-muted">Stop</button>
+        </div>
+      </div>
+      <div class="overflow-hidden rounded-2xl border border-line bg-black">
+        <video id="barcode-video" class="hidden max-h-56 w-full object-cover" playsinline muted></video>
+        <div id="barcode-status" class="bg-paper px-3 py-2.5 text-xs text-muted">Point at a UPC/EAN barcode, or snap a close-up photo below.</div>
+      </div>
+      <label class="block rounded-xl border border-dashed border-line bg-paper px-3 py-2.5 text-xs text-muted">
+        <span class="font-bold text-ink">Photo fallback:</span> snap a close-up of the barcode
+        <input id="barcode-photo" type="file" accept="image/*" capture="environment" onchange="scanBarcodeFile(this)" class="mt-1.5 block w-full text-xs">
+      </label>
+      <input id="snack_query" name="snack_query" list="snack-presets" required readonly placeholder="Scanned UPC appears here automatically"
+             class="w-full rounded-xl border border-line bg-paper px-3 py-2 text-sm font-medium text-ink">
+      <datalist id="snack-presets">
+        {% for code, info in snacks.items() %}<option value="{{ code }}">{{ info.0 }}</option>{% endfor %}
+      </datalist>
+      <div class="grid grid-cols-2 gap-2">
+        <input type="number" step="0.5" min="0.5" name="servings" value="1" class="rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink">
+        <input type="number" name="fallback_cal" value="160" class="rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink">
+      </div>
+      <button class="w-full rounded-xl bg-rust py-2.5 text-xs font-extrabold uppercase tracking-widest text-paper hover:bg-rustDark">Log Scanned Snack</button>
+    </form>
+
+    <!-- 4. Quick add rows -->
+    <div id="tab-quick" class="mt-4 hidden space-y-2">
+      {% for label, cal, prot in [('Egg (1 large)', 72, 6.0), ('Banana (1 medium)', 105, 1.3), ('Black coffee (1 cup)', 2, 0.3), ('Bacon (2 slices)', 86, 6.0)] %}
+        <form method="post" action="{{ url_for('log_snack') }}" class="flex items-center justify-between rounded-2xl border border-line bg-card px-4 py-3">
+          <div>
+            <div class="text-sm font-bold text-ink">{{ label }}</div>
+            <div class="text-xs text-muted tabular-nums">{{ cal }} kcal · {{ prot }}g protein</div>
+          </div>
+          <input type="hidden" class="quick-slot-input" name="meal_slot" value="Breakfast">
+          <input type="hidden" name="snack_query" value="{{ label }}">
+          <input type="hidden" name="servings" value="1">
+          <input type="hidden" name="fallback_cal" value="{{ cal }}">
+          <button class="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-paper text-lg font-extrabold text-rust hover:border-rust">+</button>
+        </form>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<script>
+let barcodeStream = null;
+let barcodeTimer = null;
+let searchTimer = null;
+let manualBase = null;
+let currentSlot = "Breakfast";
+let visionDraft = { title: "", ingredients: [], micro_swap: "", saved: 0, swap_options: [] };
+
+function openLogger(slot) {
+  currentSlot = slot;
+  document.getElementById("logger-slot-label").textContent = slot;
+  document.getElementById("manual-slot").value = slot;
+  document.getElementById("snack-slot").value = slot;
+  document.querySelectorAll(".quick-slot-input").forEach((el) => { el.value = slot; });
+  const m = document.getElementById("logger-modal");
+  m.classList.remove("hidden");
+  m.classList.add("flex");
+  if (slot === "Snacks") switchTab("snack");
+}
+function closeLogger() {
+  stopBarcodeCamera();
+  const m = document.getElementById("logger-modal");
+  m.classList.add("hidden");
+  m.classList.remove("flex");
+}
+function switchTab(name) {
+  for (const id of ["manual", "vision", "snack", "quick"]) {
+    document.getElementById("tab-" + id).classList.toggle("hidden", id !== name);
+  }
+  if (name !== "snack") stopBarcodeCamera();
+}
+
+function runPredictiveSearch(query, boxId, statusId, onPick) {
+  clearTimeout(searchTimer);
+  const box = document.getElementById(boxId);
+  const status = document.getElementById(statusId);
+  const q = (query || "").trim();
+  if (q.length < 2) {
+    box.innerHTML = "";
+    if (status) status.textContent = "";
+    return;
+  }
+  if (status) status.textContent = "Searching with AI...";
+  searchTimer = setTimeout(async () => {
+    try {
+      const res = await fetch(`/api/foods/search?q=${encodeURIComponent(q)}`);
+      const data = await res.json();
+      box.innerHTML = "";
+      if (!res.ok) {
+        if (status) status.textContent = data.error || "Search failed—enter manually below.";
+        return;
+      }
+      const items = data.items || [];
+      if (!items.length) {
+        if (status) status.textContent = "No AI matches—enter details manually or click Estimate.";
+        return;
+      }
+      if (status) status.textContent = "";
+      items.forEach((item) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-card";
+        btn.innerHTML = `<span><strong class="text-ink">${item.name}</strong> <span class="text-muted">· ${item.serving}</span></span><span class="font-bold text-rust tabular-nums">${item.calories} kcal</span>`;
+        btn.onclick = () => { onPick(item); box.innerHTML = ""; };
+        box.appendChild(btn);
+      });
+    } catch (_) {
+      if (status) status.textContent = "Search error—enter manually below.";
+    }
+  }, 350);
+}
+
+function selectManualFood(item) {
+  manualBase = item;
+  document.getElementById("manual-search").value = item.name;
+  document.getElementById("manual-title").value = `${item.name} (${item.serving})`;
+  document.getElementById("manual-qty").value = 1;
+  const opts = item.swap_options || [];
+  const topSaved = opts.length ? Math.max(...opts.map((o) => o.saved_calories || 0)) : (item.saved_calories_next_time || 0);
+  document.getElementById("manual-swap").value = item.micro_swap || "";
+  document.getElementById("manual-swap-options-json").value = JSON.stringify(opts);
+  document.getElementById("manual-saved").value = topSaved;
+
+  const preview = document.getElementById("manual-swap-preview");
+  const list = document.getElementById("manual-swap-options");
+  list.innerHTML = "";
+  if (opts.length) {
+    opts.forEach((o) => {
+      const row = document.createElement("div");
+      row.className = "flex items-center justify-between gap-2 text-ink";
+      row.innerHTML = `<span><strong class="text-rust">[${o.tier || "Swap"}]</strong> ${o.label} <span class="text-muted">— ${o.detail}</span></span><span class="font-bold text-olive tabular-nums">-${o.saved_calories} kcal</span>`;
+      list.appendChild(row);
+    });
+    preview.classList.remove("hidden");
+  } else {
+    preview.classList.add("hidden");
+  }
+  recalcManual();
+}
+
+function recalcManual() {
+  if (!manualBase) return;
+  const qty = Math.max(0.5, parseFloat(document.getElementById("manual-qty").value || "1"));
+  document.getElementById("manual-cal").value = Math.round(manualBase.calories * qty);
+  document.getElementById("manual-pro").value = (manualBase.protein_g * qty).toFixed(1);
+  document.getElementById("manual-cf").textContent = `${(manualBase.carbs_g * qty).toFixed(0)}g / ${(manualBase.fat_g * qty).toFixed(0)}g`;
+}
+
+async function analyzePhotoDraft() {
+  const fileInput = document.getElementById("vision-photo");
+  const status = document.getElementById("vision-status");
+  if (!fileInput.files || !fileInput.files[0]) {
+    status.textContent = "Pick a photo first.";
+    return;
+  }
+  status.textContent = "Breaking down photo into ingredients & swap options...";
+  const fd = new FormData();
+  fd.append("photo", fileInput.files[0]);
+  fd.append("mode", document.getElementById("vision-mode").value);
+  fd.append("venue_name", document.getElementById("venue_name").value);
+
+  const res = await fetch("/api/vision/analyze", { method: "POST", body: fd });
+  const data = await res.json();
+  if (!res.ok) {
+    status.textContent = data.error || "Vision analysis failed.";
+    return;
+  }
+
+  const opts = data.swap_options || [];
+  visionDraft = {
+    title: data.title || "Meal",
+    ingredients: (data.ingredients || []).map((i) => ({ ...i, qty: i.qty || 1 })),
+    micro_swap: data.micro_swap || "",
+    saved: opts.length ? Math.max(...opts.map((o) => o.saved_calories || 0)) : (data.estimated_savings_next_time || 0),
+    swap_options: opts,
+  };
+
+  document.getElementById("vision-title").value = visionDraft.title;
+  document.getElementById("vision-swap").textContent = visionDraft.micro_swap ? `Next time: ${visionDraft.micro_swap}` : "";
+
+  const candBox = document.getElementById("vision-candidates");
+  candBox.innerHTML = "";
+  (data.portion_candidates || []).forEach((label) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.textContent = label;
+    chip.className = "rounded-lg border border-rust bg-paper px-3 py-1 text-xs font-bold text-rust";
+    chip.onclick = () => { document.getElementById("vision-title").value = `${visionDraft.title} · ${label}`; };
+    candBox.appendChild(chip);
+  });
+
+  const optBox = document.getElementById("vision-swap-options");
+  optBox.innerHTML = "";
+  opts.forEach((o) => {
+    const card = document.createElement("div");
+    card.className = "flex items-center justify-between gap-2 rounded-xl border border-line bg-paper px-3 py-2 text-xs";
+    card.innerHTML = `<div><span class="text-[10px] font-bold uppercase tracking-wider text-rust">${o.tier || "Swap"}</span> <strong class="text-ink">${o.label}</strong><div class="text-muted">${o.detail}</div></div><span class="font-extrabold text-olive tabular-nums">-${o.saved_calories} kcal</span>`;
+    optBox.appendChild(card);
+  });
+
+  status.textContent = "Adjust portions or add missing ingredients before locking.";
+  document.getElementById("vision-builder").classList.remove("hidden");
+  renderVisionIngredients();
+}
+
+function addIngredientFromCatalog(item) {
+  visionDraft.ingredients.push({
+    name: item.name,
+    serving: item.serving,
+    qty: 1,
+    calories: item.calories,
+    protein_g: item.protein_g,
+    carbs_g: item.carbs_g,
+    fat_g: item.fat_g,
+  });
+  document.getElementById("ing-search").value = "";
+  document.getElementById("ing-search-status").textContent = "";
+  renderVisionIngredients();
+}
+
+async function estimateTypedIngredient() {
+  const input = document.getElementById("ing-search");
+  const status = document.getElementById("ing-search-status");
+  const name = (input.value || "").trim();
+  if (!name) return;
+  status.textContent = "Estimating ingredient macros...";
+  const res = await fetch("/api/foods/estimate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, serving: "1 serving" }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    status.textContent = data.error || "Could not estimate ingredient.";
+    return;
+  }
+  addIngredientFromCatalog(data);
+}
+
+function renderVisionIngredients() {
+  const list = document.getElementById("vision-ingredients");
+  list.innerHTML = "";
+  let kcal = 0, p = 0, c = 0, f = 0;
+
+  visionDraft.ingredients.forEach((ing, idx) => {
+    kcal += Math.round(ing.calories * ing.qty);
+    p += ing.protein_g * ing.qty;
+    c += ing.carbs_g * ing.qty;
+    f += ing.fat_g * ing.qty;
+
+    const row = document.createElement("div");
+    row.className = "flex items-center justify-between gap-2 rounded-xl border border-line bg-paper px-3 py-2 text-xs";
+    row.innerHTML = `
+      <div class="min-w-0 flex-1">
+        <div class="truncate font-bold text-ink">${ing.name}</div>
+        <div class="text-muted tabular-nums">${ing.serving} · ${Math.round(ing.calories * ing.qty)} kcal</div>
+      </div>
+      <input type="number" step="0.5" min="0" value="${ing.qty}"
+             class="w-16 rounded-lg border border-line bg-card px-2 py-1 text-center text-ink"
+             onchange="visionDraft.ingredients[${idx}].qty = parseFloat(this.value || '0'); renderVisionIngredients();">
+      <button type="button" class="font-bold text-red-400"
+              onclick="visionDraft.ingredients.splice(${idx}, 1); renderVisionIngredients();">×</button>
+    `;
+    list.appendChild(row);
+  });
+
+  document.getElementById("vision-macros").textContent = `${p.toFixed(1)}g P · ${c.toFixed(0)}g C · ${f.toFixed(0)}g F`;
+  document.getElementById("vision-total").textContent = `${kcal} kcal`;
+}
+
+async function lockVisionMeal() {
+  const res = await fetch("/log/custom", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: document.getElementById("vision-title").value || visionDraft.title,
+      venue_name: document.getElementById("venue_name").value,
+      mode: document.getElementById("vision-mode").value,
+      meal_slot: currentSlot,
+      micro_swap: visionDraft.micro_swap,
+      swap_options: visionDraft.swap_options,
+      saved_calories_next_time: visionDraft.saved,
+      ingredients: visionDraft.ingredients,
+    }),
+  });
+  const data = await res.json();
+  if (res.ok && data.redirect) window.location.href = data.redirect;
+}
+
+function createBarcodeDetector() {
+  if (!("BarcodeDetector" in window)) return null;
+  return new BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128"] });
+}
+async function startBarcodeCamera() {
+  const status = document.getElementById("barcode-status");
+  const video = document.getElementById("barcode-video");
+  const detector = createBarcodeDetector();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    status.textContent = "Camera API unavailable—use the photo fallback below.";
+    return;
+  }
+  try {
+    stopBarcodeCamera();
+    barcodeStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+    video.srcObject = barcodeStream;
+    video.classList.remove("hidden");
+    await video.play();
+    status.textContent = detector ? "Scanning live feed..." : "Camera open—use the photo fallback below.";
+    if (!detector) return;
+    barcodeTimer = setInterval(async () => {
+      if (video.readyState < 2) return;
+      try {
+        const codes = await detector.detect(video);
+        if (codes && codes.length) applyScannedCode(codes[0].rawValue);
+      } catch (_) {}
+    }, 350);
+  } catch (_) {
+    status.textContent = "Camera blocked—use the photo fallback below.";
+  }
+}
+async function scanBarcodeFile(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const status = document.getElementById("barcode-status");
+  const detector = createBarcodeDetector();
+  if (detector) {
+    try {
+      const bitmap = await createImageBitmap(file);
+      const codes = await detector.detect(bitmap);
+      if (codes && codes.length) { applyScannedCode(codes[0].rawValue); return; }
+    } catch (_) {}
+  }
+  status.textContent = "Decoding photo...";
+  const fd = new FormData();
+  fd.append("photo", file);
+  const res = await fetch("/api/decode-barcode", { method: "POST", body: fd });
+  const data = await res.json();
+  if (res.ok && data.code) applyScannedCode(data.code);
+  else status.textContent = data.error || "No barcode detected.";
+}
+function applyScannedCode(code) {
+  document.getElementById("snack_query").value = code;
+  document.getElementById("barcode-status").textContent = `Scanned UPC: ${code}`;
+  stopBarcodeCamera();
+}
+function stopBarcodeCamera() {
+  if (barcodeTimer) { clearInterval(barcodeTimer); barcodeTimer = null; }
+  if (barcodeStream) { barcodeStream.getTracks().forEach((t) => t.stop()); barcodeStream = null; }
+  const video = document.getElementById("barcode-video");
+  if (video) { video.srcObject = null; video.classList.add("hidden"); }
+}
+async function detectVenue() {
+  const box = document.getElementById("venue-list");
+  if (!navigator.geolocation) return;
+  navigator.geolocation.getCurrentPosition(async (pos) => {
+    const res = await fetch(`/api/places?lat=${pos.coords.latitude}&lng=${pos.coords.longitude}`);
+    const data = await res.json();
+    box.innerHTML = "";
+    (data.places || []).forEach((p) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = p.name;
+      btn.className = "rounded-lg border border-rust bg-card px-3 py-1 text-xs font-bold text-rust";
+      btn.onclick = () => {
+        document.getElementById("venue_name").value = p.name;
+        document.getElementById("manual-venue").value = p.name;
+      };
+      box.appendChild(btn);
+    });
+  });
+}
+</script>
+{% endblock %}

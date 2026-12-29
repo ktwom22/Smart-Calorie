@@ -1,0 +1,48 @@
+from datetime import datetime
+from flask_login import UserMixin
+from flask_sqlalchemy import SQLAlchemy
+
+db = SQLAlchemy()
+
+
+class User(UserMixin, db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(180), unique=True, nullable=False, index=True)
+    password_hash = db.Column(db.String(255), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    profile = db.relationship("Profile", backref="user", uselist=False, cascade="all, delete-orphan")
+    entries = db.relationship("MealEntry", backref="user", cascade="all, delete-orphan")
+
+
+class Profile(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), unique=True, nullable=False)
+
+    age = db.Column(db.Integer, default=39)
+    height_in = db.Column(db.Float, default=67.0)
+    weight_lb = db.Column(db.Float, default=190.0)
+    sex = db.Column(db.String(16), default="male")            # male | female
+    activity_multiplier = db.Column(db.Float, default=1.2)
+    goal_pace_lb_week = db.Column(db.Float, default=0.75)
+    daily_steps_band = db.Column(db.String(32), default="desk_under_4k")
+    eating_rhythm = db.Column(db.String(32), default="3_meals_snacks")
+    budget_style = db.Column(db.String(32), default="weekly_smoothed")
+    dislikes_csv = db.Column(db.String(300), default="")
+    guardrail_notes = db.Column(db.String(300), default="")
+    onboarding_complete = db.Column(db.Boolean, default=False)
+
+
+class MealEntry(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+
+    mode = db.Column(db.String(24), nullable=False)            # restaurant | plate | recipe | snack
+    venue_name = db.Column(db.String(140), default="")
+    title = db.Column(db.String(180), nullable=False)
+    calories = db.Column(db.Integer, nullable=False)
+    protein_g = db.Column(db.Float, default=0.0)
+    micro_swap = db.Column(db.String(400), default="")
+    saved_next_time = db.Column(db.Integer, default=0)
+    locked_at_log = db.Column(db.Boolean, default=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)

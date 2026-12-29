@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Calibration Quiz · SwapBudget{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-2xl rounded-2xl border border-line bg-card p-7 shadow-sm">
+  <p class="text-xs font-semibold uppercase tracking-widest text-rust">Step 1 · Calibration</p>
+  <h1 class="mt-1 font-display text-2xl text-ink">Who are we calibrating for?</h1>
+  <p class="mt-1 text-sm text-muted">Sets your daily/weekly budget and keeps micro-swaps aligned with your preferences.</p>
+
+  <form method="post" class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
+    <div>
+      <label class="block text-xs font-semibold uppercase tracking-wider text-muted">Age</label>
+      <input type="number" name="age" value="{{ profile.age }}" class="mt-1.5 w-full rounded-xl border border-line bg-paper px-3.5 py-2 text-sm">
+    </div>
+    <div>
+      <label class="block text-xs font-semibold uppercase tracking-wider text-muted">Sex (BMR)</label>
+      <select name="sex" class="mt-1.5 w-full rounded-xl border border-line bg-paper px-3.5 py-2 text-sm">
+        <option value="male" {% if profile.sex == 'male' %}selected{% endif %}>Male</option>
+        <option value="female" {% if profile.sex == 'female' %}selected{% endif %}>Female</option>
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs font-semibold uppercase tracking-wider text-muted">Height (in)</label>
+      <input type="number" step="0.5" name="height_in" value="{{ profile.height_in }}" class="mt-1.5 w-full rounded-xl border border-line bg-paper px-3.5 py-2 text-sm">
+    </div>
+    <div>
+      <label class="block text-xs font-semibold uppercase tracking-wider text-muted">Weight (lb)</label>
+      <input type="number" step="0.5" name="weight_lb" value="{{ profile.weight_lb }}" class="mt-1.5 w-full rounded-xl border border-line bg-paper px-3.5 py-2 text-sm">
+    </div>
+    <div>
+      <label class="block text-xs font-semibold uppercase tracking-wider text-muted">Workout Multiplier</label>
+      <select name="activity_multiplier" class="mt-1.5 w-full rounded-xl border border-line bg-paper px-3.5 py-2 text-sm">
+        <option value="1.2" {% if profile.activity_multiplier == 1.2 %}selected{% endif %}>Sedentary / rarely work out (1.2)</option>
+        <option value="1.375" {% if profile.activity_multiplier == 1.375 %}selected{% endif %}>1-3x/wk (1.375)</option>
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs font-semibold uppercase tracking-wider text-muted">Daily Steps</label>
+      <select name="daily_steps_band" class="mt-1.5 w-full rounded-xl border border-line bg-paper px-3.5 py-2 text-sm">
+        <option value="desk_under_4k" {% if profile.daily_steps_band == 'desk_under_4k' %}selected{% endif %}>Desk / under 4k steps</option>
+        <option value="light_4k_8k" {% if profile.daily_steps_band == 'light_4k_8k' %}selected{% endif %}>4k-8k steps</option>
+        <option value="active_8k_plus" {% if profile.daily_steps_band == 'active_8k_plus' %}selected{% endif %}>8k+ steps</option>
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs font-semibold uppercase tracking-wider text-muted">Target Pace (lb/wk)</label>
+      <select name="goal_pace_lb_week" class="mt-1.5 w-full rounded-xl border border-line bg-paper px-3.5 py-2 text-sm">
+        <option value="0.5" {% if profile.goal_pace_lb_week == 0.5 %}selected{% endif %}>0.5 lb/wk</option>
+        <option value="0.75" {% if profile.goal_pace_lb_week == 0.75 %}selected{% endif %}>0.75 lb/wk</option>
+        <option value="1.0" {% if profile.goal_pace_lb_week == 1.0 %}selected{% endif %}>1.0 lb/wk</option>
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs font-semibold uppercase tracking-wider text-muted">Eating Rhythm</label>
+      <select name="eating_rhythm" class="mt-1.5 w-full rounded-xl border border-line bg-paper px-3.5 py-2 text-sm">
+        <option value="3_meals_snacks" {% if profile.eating_rhythm == '3_meals_snacks' %}selected{% endif %}>3 meals + snacks</option>
+        <option value="2_big_meals" {% if profile.eating_rhythm == '2_big_meals' %}selected{% endif %}>2 big meals</option>
+        <option value="grazing" {% if profile.eating_rhythm == 'grazing' %}selected{% endif %}>Small frequent</option>
+      </select>
+    </div>
+    <div class="sm:col-span-2">
+      <label class="block text-xs font-semibold uppercase tracking-wider text-muted">Dislikes / Allergies</label>
+      <input type="text" name="dislikes_csv" value="{{ profile.dislikes_csv }}" placeholder="cilantro, lactose, mushrooms"
+             class="mt-1.5 w-full rounded-xl border border-line bg-paper px-3.5 py-2 text-sm">
+    </div>
+    <div class="sm:col-span-2">
+      <label class="block text-xs font-semibold uppercase tracking-wider text-muted">Guardrails</label>
+      <input type="text" name="guardrail_notes" value="{{ profile.guardrail_notes }}" placeholder="Keep protein high, watch sodium"
+             class="mt-1.5 w-full rounded-xl border border-line bg-paper px-3.5 py-2 text-sm">
+    </div>
+    <div class="sm:col-span-2 pt-2">
+      <button class="w-full rounded-xl bg-rust px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rustDark">
+        Save &amp; Open Ledger
+      </button>
+    </div>
+  </form>
+</div>
+{% endblock %}
