@@ -180,27 +180,66 @@
       </button>
     </div>
 
-    <!-- 4 quick tiles -->
-    <div class="mt-4 grid grid-cols-4 gap-2 text-center text-xs font-bold uppercase tracking-wider">
+    <!-- 3 quick tiles -->
+    <div class="mt-4 grid grid-cols-3 gap-2 text-center text-xs font-bold uppercase tracking-wider">
       <button type="button" onclick="switchTab('manual')" class="rounded-xl border border-line bg-card p-3 text-ink hover:border-rust">Food Search</button>
       <button type="button" onclick="switchTab('vision')" class="rounded-xl border border-line bg-card p-3 text-ink hover:border-rust">Meal scan</button>
-      <button type="button" onclick="switchTab('snack')" class="rounded-xl border border-line bg-card p-3 text-ink hover:border-rust">Barcode</button>
-      <button type="button" onclick="switchTab('quick')" class="rounded-xl border border-line bg-card p-3 text-ink hover:border-rust">Quick add</button>
+      <button type="button" onclick="switchTab('recents')" class="rounded-xl border border-line bg-card p-3 text-ink hover:border-rust">Recents</button>
     </div>
 
     <div id="venue-list" class="mt-2.5 flex flex-wrap gap-1.5"></div>
 
-    <!-- 1. Fast Predictive Food Search + Yesterday Nudge + Pre-Lock Adjust Modifiers -->
+    <!-- 1. Fast Predictive Food Search + Composable Builder + Yesterday Nudge -->
     <div id="tab-manual" class="mt-4 space-y-3 rounded-2xl border border-line bg-card p-4">
-      <label class="block text-[11px] font-bold uppercase tracking-widest text-muted">
-        Fast Food / Drink Search (DB + AI Fallback)
-      </label>
+      <div class="flex items-center justify-between gap-2">
+        <label class="block text-[11px] font-bold uppercase tracking-widest text-muted">
+          Food Search &amp; Custom Builder
+        </label>
+        <button type="button" onclick="openBuilderForTypedQuery()"
+                class="rounded-lg border border-rust/60 bg-paper px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-rust hover:bg-rust hover:text-paper">
+          Build components
+        </button>
+      </div>
       <input id="manual-search" type="text" autocomplete="off"
              oninput="runPredictiveSearch(this.value, 'manual-results', 'manual-search-status', selectManualFood)"
-             placeholder="Type 3+ chars: sam adams, burrito, jersey mike, wings..."
+             placeholder="Type 3+ chars: breakfast burrito, sam adams, wings..."
              class="w-full rounded-xl border border-line bg-paper px-3.5 py-2.5 text-sm text-ink focus:border-rust focus:outline-none">
       <div id="manual-search-status" class="text-xs text-muted"></div>
       <div id="manual-results" class="divide-y divide-line rounded-xl border border-line bg-paper"></div>
+
+      <!-- Composable Ingredient Checklist (e.g., Breakfast Burrito) -->
+      <div id="composite-builder" class="hidden space-y-2.5 rounded-xl border border-rust/50 bg-paper p-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <div id="composite-title" class="text-xs font-extrabold uppercase tracking-wider text-rust">Build Your Meal</div>
+            <div id="composite-status" class="text-[11px] text-muted">Select what was inside; calories sum automatically.</div>
+          </div>
+          <button type="button" onclick="closeCompositeBuilder()" class="text-xs text-muted hover:text-ink">Hide</button>
+        </div>
+
+        <div id="composite-items" class="space-y-1.5"></div>
+
+        <div class="flex gap-2 pt-1">
+          <input id="composite-add-name" type="text" placeholder="Add ingredient (e.g. chorizo, queso)"
+                 class="flex-1 rounded-lg border border-line bg-card px-2.5 py-1.5 text-xs text-ink">
+          <input id="composite-add-kcal" type="number" min="0" placeholder="kcal"
+                 class="w-20 rounded-lg border border-line bg-card px-2 py-1.5 text-xs text-ink">
+          <button type="button" onclick="addCustomCompositeIngredient()"
+                  class="rounded-lg bg-rust px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-paper hover:bg-rustDark">
+            + Add
+          </button>
+        </div>
+
+        <div class="flex items-center justify-between rounded-lg border border-line bg-card px-3 py-2 text-xs">
+          <span id="composite-protein-summary" class="text-muted tabular-nums">0.0g protein</span>
+          <span id="composite-cal-summary" class="font-display text-base font-extrabold text-olive tabular-nums">0 kcal</span>
+        </div>
+
+        <button type="button" onclick="applyCompositeToForm()"
+                class="w-full rounded-lg border border-rust bg-card py-2 text-xs font-extrabold uppercase tracking-wider text-rust hover:bg-rust hover:text-paper">
+          Use Selected Ingredients in Entry
+        </button>
+      </div>
 
       <div id="manual-chain-nudge" class="hidden rounded-xl border border-rust/50 bg-paper p-3 text-xs">
         <div class="flex items-center justify-between gap-2">
@@ -222,6 +261,7 @@
         <input id="manual-swap" type="hidden" name="micro_swap" value="">
         <input id="manual-swap-options-json" type="hidden" name="swap_options_json" value="[]">
         <input id="manual-saved" type="hidden" name="saved_calories_next_time" value="0">
+        <input id="manual-ingredients-json" type="hidden" name="ingredients" value="[]">
         <input id="manual-title" name="title" required placeholder="Selected or custom food name"
                class="w-full rounded-xl border border-line bg-paper px-3 py-2 text-sm font-medium text-ink">
         <div class="grid grid-cols-4 gap-2 text-xs">
@@ -251,7 +291,7 @@
       </form>
     </div>
 
-    <!-- 2. Photo Scan -> Editable Ingredients & Swap Modifiers -->
+    <!-- 2. Photo Scan (Modern Camera/Library Triggers) -->
     <div id="tab-vision" class="mt-4 hidden space-y-3 rounded-2xl border border-line bg-card p-4">
       <div class="grid grid-cols-2 gap-2">
         <select id="vision-mode" class="rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink">
@@ -261,13 +301,26 @@
         </select>
         <input id="venue_name" placeholder="Venue (optional)" class="rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink">
       </div>
-      <div class="flex gap-2">
-        <input id="vision-photo" type="file" accept="image/*" capture="environment" class="block w-full text-xs text-muted">
-        <button type="button" onclick="analyzePhotoDraft()" class="shrink-0 rounded-xl bg-rust px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-paper hover:bg-rustDark">
+
+      <input id="vision-photo-camera" type="file" accept="image/*" capture="environment" class="sr-only" onchange="onVisionFilePicked(this)">
+      <input id="vision-photo-library" type="file" accept="image/*" class="sr-only" onchange="onVisionFilePicked(this)">
+
+      <div class="grid grid-cols-3 gap-2">
+        <button type="button" onclick="document.getElementById('vision-photo-camera').click()"
+                class="rounded-xl border border-rust bg-paper px-3 py-2.5 text-xs font-extrabold uppercase tracking-wider text-rust hover:bg-rust hover:text-paper">
+          Snap photo
+        </button>
+        <button type="button" onclick="document.getElementById('vision-photo-library').click()"
+                class="rounded-xl border border-line bg-paper px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-ink hover:border-rust">
+          Library
+        </button>
+        <button type="button" onclick="analyzePhotoDraft()"
+                class="rounded-xl bg-rust px-3 py-2.5 text-xs font-extrabold uppercase tracking-wider text-paper hover:bg-rustDark">
           Scan
         </button>
       </div>
-      <div id="vision-status" class="text-xs text-muted">Upload a photo to detect format options and editable ingredients.</div>
+      <div id="vision-file-label" class="text-[11px] text-muted">No photo selected.</div>
+      <div id="vision-status" class="text-xs text-muted">Snap or choose a meal photo to detect editable ingredients.</div>
 
       <div id="vision-builder" class="hidden space-y-3 border-t border-line pt-3">
         <div id="vision-candidates" class="flex flex-wrap gap-1.5"></div>
@@ -303,119 +356,103 @@
       </div>
     </div>
 
-    <!-- 3. Live Barcode Camera (html5-qrcode) + Photo / AI Lookup + Swap Modifiers -->
-    <form id="tab-snack" method="post" action="{{ url_for('log_snack') }}" class="mt-4 hidden space-y-3 rounded-2xl border border-line bg-card p-4">
-      <input id="snack-slot" type="hidden" name="meal_slot" value="Snacks">
-      <input id="barcode-product-name-hidden" type="hidden" name="product_name" value="">
-      <input id="barcode-swap" type="hidden" name="micro_swap" value="">
-      <input id="barcode-swap-options-json" type="hidden" name="swap_options_json" value="[]">
-
-      <div class="flex items-center justify-between gap-2">
-        <span class="text-[11px] font-bold uppercase tracking-widest text-muted">Live Barcode Scan</span>
-        <div class="flex gap-1.5">
-          <button type="button" onclick="startBarcodeCamera()" class="rounded-lg border border-rust bg-paper px-3 py-1 text-xs font-bold text-rust">Start camera</button>
-          <button type="button" onclick="stopBarcodeCamera()" class="rounded-lg border border-line bg-card px-3 py-1 text-xs font-medium text-muted">Stop</button>
-        </div>
+    <!-- 3. Recents (Leftovers & Daily Staples Only) -->
+    <div id="tab-recents" class="mt-4 hidden space-y-2.5 rounded-2xl border border-line bg-card p-4">
+      <div class="flex items-center justify-between">
+        <span class="text-[11px] font-bold uppercase tracking-widest text-muted">Recent Meals &amp; Leftovers</span>
+        <span class="text-[11px] text-muted">Last 14 days</span>
       </div>
 
-      <div class="overflow-hidden rounded-2xl border border-line bg-black">
-        <div id="barcode-reader" class="hidden w-full"></div>
-        <div id="barcode-status" class="bg-paper px-3 py-2.5 text-xs text-muted">Point at a UPC/EAN barcode, or snap a close-up photo below.</div>
-      </div>
-
-      <label class="block rounded-xl border border-dashed border-line bg-paper px-3 py-2.5 text-xs text-muted">
-        <span class="font-bold text-ink">Photo fallback:</span> snap a close-up of the barcode
-        <input id="barcode-photo" type="file" accept="image/*" capture="environment" onchange="scanBarcodeFile(this)" class="mt-1.5 block w-full text-xs">
-      </label>
-
-      <input id="snack_query" name="snack_query" list="snack-presets" required placeholder="UPC digits or preset code"
-             onchange="lookupBarcodeCode(this.value)"
-             class="w-full rounded-xl border border-line bg-paper px-3 py-2 text-sm font-medium text-ink">
-      <datalist id="snack-presets">
-        {% for code, info in snacks.items() %}<option value="{{ code }}">{{ info.0 }}</option>{% endfor %}
-      </datalist>
-
-      <input id="barcode-product-name" type="text" placeholder="Matched snack name (auto-filled on scan)"
-             oninput="document.getElementById('barcode-product-name-hidden').value = this.value"
-             class="w-full rounded-xl border border-line bg-paper px-3 py-2 text-sm font-semibold text-ink">
-
-      <div class="grid grid-cols-3 gap-2 text-xs">
-        <label class="space-y-1">
-          <span class="text-muted">Servings</span>
-          <input id="barcode-servings" type="number" step="0.5" min="0.5" name="servings" value="1" oninput="recalcBarcode()"
-                 class="w-full rounded-xl border border-line bg-paper px-2.5 py-2 text-sm text-ink">
-        </label>
-        <label class="space-y-1">
-          <span class="text-muted">kcal / serv</span>
-          <input id="barcode-cal" type="number" min="0" name="fallback_cal" value="160" class="w-full rounded-xl border border-line bg-paper px-2.5 py-2 text-sm text-ink">
-        </label>
-        <label class="space-y-1">
-          <span class="text-muted">Protein g</span>
-          <input id="barcode-protein" type="number" step="0.1" min="0" name="protein_g" value="2.0" class="w-full rounded-xl border border-line bg-paper px-2.5 py-2 text-sm text-ink">
-        </label>
-      </div>
-
-      <div id="barcode-swap-preview" class="hidden space-y-1.5 rounded-xl border border-line bg-paper p-2.5 text-xs"></div>
-
-      <button class="w-full rounded-xl bg-rust py-2.5 text-xs font-extrabold uppercase tracking-widest text-paper hover:bg-rustDark">Log Scanned Snack</button>
-    </form>
-
-    <!-- 4. Quick add rows -->
-    <div id="tab-quick" class="mt-4 hidden space-y-2">
-      {% for label, cal, prot in [('Egg (1 large)', 72, 6.0), ('Banana (1 medium)', 105, 1.3), ('Black coffee (1 cup)', 2, 0.3), ('Bacon (2 slices)', 86, 6.0)] %}
-        <form method="post" action="{{ url_for('log_snack') }}" class="flex items-center justify-between rounded-2xl border border-line bg-card px-4 py-3">
-          <div>
-            <div class="text-sm font-bold text-ink">{{ label }}</div>
-            <div class="text-xs text-muted tabular-nums">{{ cal }} kcal · {{ prot }}g protein</div>
+      {% for item in recent_meals %}
+        <form method="post" action="{{ url_for('log_recent') }}" class="flex items-center justify-between gap-3 rounded-2xl border border-line bg-paper px-4 py-3">
+          <div class="min-w-0 flex-1">
+            <div class="truncate text-sm font-bold text-ink">{{ item.name }}</div>
+            <div class="text-xs text-muted tabular-nums">
+              {{ item.calories }} kcal · {{ item.protein_g }}g P
+              {% if item.venue_name %} · {{ item.venue_name }}{% endif %}
+            </div>
           </div>
-          <input type="hidden" class="quick-slot-input" name="meal_slot" value="Breakfast">
-          <input type="hidden" name="snack_query" value="{{ label }}">
-          <input type="hidden" name="servings" value="1">
-          <input type="hidden" name="fallback_cal" value="{{ cal }}">
-          <button class="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-paper text-lg font-extrabold text-rust hover:border-rust">+</button>
+          <input type="hidden" class="recent-slot-input" name="meal_slot" value="Breakfast">
+          <input type="hidden" name="name" value="{{ item.name }}">
+          <input type="hidden" name="calories" value="{{ item.calories }}">
+          <input type="hidden" name="protein_g" value="{{ item.protein_g }}">
+          <input type="hidden" name="venue_name" value="{{ item.venue_name }}">
+          <input type="hidden" name="micro_swap" value="{{ item.micro_swap }}">
+          <input type="hidden" name="swap_options_json" value="{{ item.swap_options_json }}">
+          <input type="hidden" name="saved_calories_next_time" value="{{ item.saved_calories_next_time }}">
+          <input type="number" step="0.5" min="0.5" name="servings" value="1" aria-label="Servings"
+                 class="w-16 rounded-lg border border-line bg-card px-2 py-1.5 text-center text-xs text-ink tabular-nums">
+          <button class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-card text-lg font-extrabold text-rust hover:border-rust">+</button>
         </form>
+      {% else %}
+        <p class="rounded-xl border border-line bg-paper px-4 py-5 text-center text-xs text-muted">
+          No recent meals logged in the last 14 days yet. Log a meal via Food Search or Meal scan and it will appear here.
+        </p>
       {% endfor %}
     </div>
   </div>
 </div>
 
-<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script>
-let html5QrScanner = null;
-let barcodeBusy = false;
 let searchTimer = null;
 let searchController = null;
+let selectedVisionFile = null;
 let manualBase = null;
 let manualAppliedSwap = null;
 let manualSwapOptions = [];
-let barcodeBase = null;
-let barcodeAppliedSwap = null;
-let barcodeSwapOptions = [];
+let compositeMealName = "";
+let compositeItems = [];
+let builderSeq = 0;
 let currentSlot = "Breakfast";
 let visionDraft = { title: "", ingredients: [], micro_swap: "", saved: 0, swap_options: [], applied_labels: [] };
+
+const COMPOSITE_KEYWORDS = [
+  "burrito", "bowl", "taco", "quesadilla", "sandwich", "sub", "wrap", "salad", "omelet", "omelette", "poke", "nachos"
+];
+
+const STARTER_COMPONENTS = {
+  burrito: [
+    { name: "Flour tortilla (10 in)", serving: "1 tortilla", calories: 210, protein_g: 6.0, carbs_g: 34.0, fat_g: 5.0, selected: true },
+    { name: "Scrambled eggs", serving: "2 large", calories: 140, protein_g: 12.0, carbs_g: 1.0, fat_g: 10.0, selected: true },
+    { name: "Shredded cheddar cheese", serving: "1/4 cup", calories: 110, protein_g: 7.0, carbs_g: 1.0, fat_g: 9.0, selected: true },
+    { name: "Bacon crumbles", serving: "2 strips", calories: 86, protein_g: 6.0, carbs_g: 0.4, fat_g: 6.6, selected: false },
+    { name: "Sausage crumbles", serving: "1 oz", calories: 105, protein_g: 5.0, carbs_g: 0.5, fat_g: 9.0, selected: false },
+    { name: "Hash browns", serving: "1/3 cup", calories: 70, protein_g: 1.0, carbs_g: 10.0, fat_g: 3.0, selected: false },
+    { name: "Salsa", serving: "2 tbsp", calories: 10, protein_g: 0.4, carbs_g: 2.0, fat_g: 0.0, selected: false },
+    { name: "Sour cream / crema", serving: "1 tbsp", calories: 30, protein_g: 0.3, carbs_g: 0.7, fat_g: 2.8, selected: false },
+  ],
+};
+
+const QUICK_ADDON_ESTIMATES = [
+  { match: "chorizo", calories: 130, protein_g: 6.0 },
+  { match: "queso", calories: 90, protein_g: 4.0 },
+  { match: "guac", calories: 90, protein_g: 1.0 },
+  { match: "avocado", calories: 120, protein_g: 1.5 },
+  { match: "bacon", calories: 86, protein_g: 6.0 },
+  { match: "sausage", calories: 105, protein_g: 5.0 },
+  { match: "cheese", calories: 110, protein_g: 7.0 },
+  { match: "egg", calories: 72, protein_g: 6.0 },
+];
 
 function openLogger(slot) {
   currentSlot = slot;
   document.getElementById("logger-slot-label").textContent = slot;
   document.getElementById("manual-slot").value = slot;
-  document.getElementById("snack-slot").value = slot;
-  document.querySelectorAll(".quick-slot-input").forEach((el) => { el.value = slot; });
+  document.querySelectorAll(".recent-slot-input").forEach((el) => { el.value = slot; });
   const m = document.getElementById("logger-modal");
   m.classList.remove("hidden");
   m.classList.add("flex");
-  if (slot === "Snacks") switchTab("snack");
+  if (slot === "Snacks") switchTab("recents");
 }
 function closeLogger() {
-  stopBarcodeCamera();
   const m = document.getElementById("logger-modal");
   m.classList.add("hidden");
   m.classList.remove("flex");
 }
 function switchTab(name) {
-  for (const id of ["manual", "vision", "snack", "quick"]) {
+  for (const id of ["manual", "vision", "recents"]) {
     document.getElementById("tab-" + id).classList.toggle("hidden", id !== name);
   }
-  if (name !== "snack") stopBarcodeCamera();
 }
 
 function runPredictiveSearch(query, boxId, statusId, onPick) {
@@ -450,7 +487,7 @@ function runPredictiveSearch(query, boxId, statusId, onPick) {
       }
       const items = data.items || [];
       if (!items.length) {
-        if (status) status.textContent = "No matches—enter details manually or click Estimate.";
+        if (status) status.textContent = "No matches—try Build components or enter manually.";
         return;
       }
       if (status) status.textContent = "";
@@ -468,6 +505,176 @@ function runPredictiveSearch(query, boxId, statusId, onPick) {
       }
     }
   }, 500);
+}
+
+function isCompositeFood(name) {
+  const lower = (name || "").toLowerCase();
+  return COMPOSITE_KEYWORDS.some((kw) => lower.includes(kw));
+}
+
+function openBuilderForTypedQuery() {
+  const typed = (document.getElementById("manual-search").value || document.getElementById("manual-title").value || "").trim();
+  openCompositeBuilder(typed || "Breakfast Burrito");
+}
+
+function closeCompositeBuilder() {
+  document.getElementById("composite-builder").classList.add("hidden");
+}
+
+async function openCompositeBuilder(foodName) {
+  const seq = ++builderSeq;
+  compositeMealName = foodName;
+  const panel = document.getElementById("composite-builder");
+  const status = document.getElementById("composite-status");
+  document.getElementById("composite-title").textContent = `Build: ${foodName}`;
+  panel.classList.remove("hidden");
+
+  const lower = foodName.toLowerCase();
+  const presetKey = Object.keys(STARTER_COMPONENTS).find((k) => lower.includes(k));
+  compositeItems = (STARTER_COMPONENTS[presetKey] || STARTER_COMPONENTS.burrito).map((c) => ({
+    ...c,
+    qty: 1,
+    carbs_g: c.carbs_g || 0,
+    fat_g: c.fat_g || 0,
+  }));
+  status.textContent = "Instant list ready — refining with AI...";
+  renderCompositeItems();
+
+  try {
+    const res = await fetch("/api/foods/components", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: foodName }),
+    });
+    const data = await res.json();
+    if (seq !== builderSeq) return;
+    const incoming = data.components || [];
+    if (incoming.length) {
+      const selectedByName = new Map(compositeItems.map((c) => [c.name.toLowerCase(), c.selected]));
+      compositeItems = incoming.map((c) => ({
+        name: c.name,
+        serving: c.serving || "1 serving",
+        qty: 1,
+        calories: Number(c.calories || 0),
+        protein_g: Number(c.protein_g || 0),
+        carbs_g: Number(c.carbs_g || 0),
+        fat_g: Number(c.fat_g || 0),
+        selected: selectedByName.has(c.name.toLowerCase())
+          ? selectedByName.get(c.name.toLowerCase())
+          : Boolean(c.default_selected),
+      }));
+      status.textContent = "Toggle what was on it, or add missing ingredients below.";
+      renderCompositeItems();
+    }
+  } catch (_) {
+    if (seq === builderSeq) {
+      status.textContent = "Using starter list — add custom ingredients anytime.";
+    }
+  }
+}
+
+function renderCompositeItems() {
+  const box = document.getElementById("composite-items");
+  box.innerHTML = "";
+  let totalCal = 0;
+  let totalPro = 0;
+
+  compositeItems.forEach((item, idx) => {
+    if (item.selected) {
+      totalCal += Math.round(item.calories * (item.qty || 1));
+      totalPro += (item.protein_g || 0) * (item.qty || 1);
+    }
+    const row = document.createElement("label");
+    row.className = `flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs ${
+      item.selected ? "border-rust/70 bg-card text-ink" : "border-line bg-card/50 text-muted"
+    }`;
+    row.innerHTML = `
+      <span class="flex items-center gap-2 min-w-0">
+        <input type="checkbox" ${item.selected ? "checked" : ""} class="accent-rust"
+               onchange="compositeItems[${idx}].selected = this.checked; renderCompositeItems();">
+        <span class="truncate"><strong>${item.name}</strong> <span class="text-muted">· ${item.serving}</span></span>
+      </span>
+      <span class="shrink-0 font-bold text-olive tabular-nums">${item.calories} kcal</span>
+    `;
+    box.appendChild(row);
+  });
+
+  document.getElementById("composite-cal-summary").textContent = `${totalCal} kcal`;
+  document.getElementById("composite-protein-summary").textContent = `${totalPro.toFixed(1)}g protein`;
+}
+
+async function addCustomCompositeIngredient() {
+  const nameEl = document.getElementById("composite-add-name");
+  const kcalEl = document.getElementById("composite-add-kcal");
+  const status = document.getElementById("composite-status");
+  const name = (nameEl.value || "").trim();
+  if (!name) return;
+
+  const manualKcal = kcalEl && kcalEl.value !== "" ? Math.max(0, Number(kcalEl.value)) : null;
+  const preset = QUICK_ADDON_ESTIMATES.find((p) => name.toLowerCase().includes(p.match));
+  const initialKcal = manualKcal !== null ? manualKcal : (preset ? preset.calories : 90);
+  const initialPro = preset ? preset.protein_g : 0;
+
+  const item = {
+    name,
+    serving: "1 serving",
+    qty: 1,
+    calories: initialKcal,
+    protein_g: initialPro,
+    carbs_g: 0,
+    fat_g: 0,
+    selected: true,
+  };
+  const idx = compositeItems.push(item) - 1;
+  nameEl.value = "";
+  if (kcalEl) kcalEl.value = "";
+  renderCompositeItems();
+
+  if (manualKcal !== null) {
+    status.textContent = `Added ${name} (${manualKcal} kcal).`;
+    return;
+  }
+
+  status.textContent = `Added ${name} (~${initialKcal} kcal) — verifying...`;
+  try {
+    const res = await fetch("/api/foods/estimate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, serving: "1 serving" }),
+    });
+    const data = await res.json();
+    if (res.ok && compositeItems[idx] && compositeItems[idx].name === name) {
+      compositeItems[idx].calories = Number(data.calories ?? initialKcal);
+      compositeItems[idx].protein_g = Number(data.protein_g ?? initialPro);
+      compositeItems[idx].carbs_g = Number(data.carbs_g ?? 0);
+      compositeItems[idx].fat_g = Number(data.fat_g ?? 0);
+      status.textContent = `Updated ${name} (${compositeItems[idx].calories} kcal).`;
+      renderCompositeItems();
+    }
+  } catch (_) {}
+}
+
+function applyCompositeToForm() {
+  const chosen = compositeItems.filter((c) => c.selected);
+  const totalCal = chosen.reduce((acc, c) => acc + Math.round(c.calories * (c.qty || 1)), 0);
+  const totalPro = chosen.reduce((acc, c) => acc + (c.protein_g || 0) * (c.qty || 1), 0);
+  const totalCarbs = chosen.reduce((acc, c) => acc + (c.carbs_g || 0) * (c.qty || 1), 0);
+  const totalFat = chosen.reduce((acc, c) => acc + (c.fat_g || 0) * (c.qty || 1), 0);
+
+  manualBase = {
+    name: compositeMealName || "Custom Burrito",
+    serving: `${chosen.length} items`,
+    calories: totalCal,
+    protein_g: Number(totalPro.toFixed(1)),
+    carbs_g: Number(totalCarbs.toFixed(1)),
+    fat_g: Number(totalFat.toFixed(1)),
+  };
+  manualAppliedSwap = null;
+  document.getElementById("manual-qty").value = 1;
+  document.getElementById("manual-title").value = `${manualBase.name} (${chosen.map((c) => c.name).slice(0, 3).join(", ")})`;
+  document.getElementById("manual-ingredients-json").value = JSON.stringify(chosen);
+  recalcManual();
+  closeCompositeBuilder();
 }
 
 function renderManualChainNudge(nudge) {
@@ -489,10 +696,15 @@ async function selectManualFood(item) {
   const qty = Number(document.getElementById("manual-qty").value || 1);
   document.getElementById("manual-search").value = item.name;
   document.getElementById("manual-title").value = `${item.name} (${item.serving})`;
+  document.getElementById("manual-ingredients-json").value = "[]";
   document.getElementById("manual-swap").value = "";
   document.getElementById("manual-swap-options-json").value = "[]";
   document.getElementById("manual-saved").value = 0;
   recalcManual();
+
+  if (isCompositeFood(item.name)) {
+    openCompositeBuilder(item.name);
+  }
 
   try {
     const [swapsRes, nudgeRes] = await Promise.all([
@@ -584,26 +796,34 @@ function recalcManual() {
   document.getElementById("manual-cf").textContent = `${(manualBase.carbs_g * qty).toFixed(0)}g / ${(manualBase.fat_g * qty).toFixed(0)}g`;
 
   if (manualAppliedSwap) {
-    document.getElementById("manual-title").value = `${manualBase.name} (${manualAppliedSwap.label})`;
     document.getElementById("manual-swap").value = manualAppliedSwap.detail || manualAppliedSwap.label;
     document.getElementById("manual-saved").value = saved;
   } else {
-    document.getElementById("manual-title").value = `${manualBase.name} (${manualBase.serving})`;
     document.getElementById("manual-swap").value = "";
     document.getElementById("manual-saved").value = 0;
   }
 }
 
+function onVisionFilePicked(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  selectedVisionFile = file;
+  document.getElementById("vision-file-label").textContent = `Selected: ${file.name}`;
+  analyzePhotoDraft();
+}
+
 async function analyzePhotoDraft() {
-  const fileInput = document.getElementById("vision-photo");
+  const camFile = document.getElementById("vision-photo-camera").files?.[0];
+  const libFile = document.getElementById("vision-photo-library").files?.[0];
+  const file = camFile || libFile || selectedVisionFile;
   const status = document.getElementById("vision-status");
-  if (!fileInput.files || !fileInput.files[0]) {
-    status.textContent = "Pick a photo first.";
+  if (!file) {
+    status.textContent = "Tap Snap photo or Library first.";
     return;
   }
   status.textContent = "Breaking down photo into ingredients & swap options...";
   const fd = new FormData();
-  fd.append("photo", fileInput.files[0]);
+  fd.append("photo", file);
   fd.append("mode", document.getElementById("vision-mode").value);
   fd.append("venue_name", document.getElementById("venue_name").value);
 
@@ -767,180 +987,6 @@ async function lockVisionMeal() {
   });
   const data = await res.json();
   if (res.ok && data.redirect) window.location.href = data.redirect;
-}
-
-async function startBarcodeCamera() {
-  const status = document.getElementById("barcode-status");
-  const readerEl = document.getElementById("barcode-reader");
-
-  if (typeof Html5Qrcode === "undefined") {
-    status.textContent = "Scanner library failed to load—use the photo fallback below.";
-    return;
-  }
-  if (!window.isSecureContext && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
-    status.textContent = "iPhone Safari requires HTTPS for live camera—use the photo fallback below.";
-    return;
-  }
-
-  try {
-    await stopBarcodeCamera();
-    barcodeBusy = false;
-    readerEl.classList.remove("hidden");
-    await new Promise((r) => requestAnimationFrame(r));
-    status.textContent = "Starting rear camera...";
-
-    html5QrScanner = new Html5Qrcode("barcode-reader", { verbose: false });
-
-    await html5QrScanner.start(
-      { facingMode: { ideal: "environment" } },
-      { fps: 10, qrbox: { width: 260, height: 120 } },
-      async (decodedText) => {
-        if (barcodeBusy) return;
-        const digits = String(decodedText || "").replace(/\D+/g, "");
-        if (digits.length >= 6) {
-          barcodeBusy = true;
-          await applyScannedCode(digits);
-        }
-      },
-      () => {}
-    );
-
-    status.textContent = "Scanning live feed—hold barcode steady...";
-  } catch (err) {
-    readerEl.classList.add("hidden");
-    status.textContent = `Live scan unavailable on this Safari build (${err?.name || err?.message || "blocked"})—use photo fallback below.`;
-  }
-}
-
-async function scanBarcodeFile(input) {
-  const file = input.files && input.files[0];
-  if (!file) return;
-  const status = document.getElementById("barcode-status");
-
-  if (typeof Html5Qrcode !== "undefined") {
-    let fileScanner = null;
-    try {
-      status.textContent = "Reading barcode from photo...";
-      fileScanner = new Html5Qrcode("barcode-reader", { verbose: false });
-      const decoded = await fileScanner.scanFile(file, false);
-      const digits = String(decoded || "").replace(/\D+/g, "");
-      if (digits.length >= 6) {
-        await applyScannedCode(digits);
-        return;
-      }
-    } catch (_) {
-    } finally {
-      if (fileScanner) {
-        try { await fileScanner.clear(); } catch (_) {}
-      }
-    }
-  }
-
-  status.textContent = "Decoding photo with AI...";
-  const fd = new FormData();
-  fd.append("photo", file);
-  const res = await fetch("/api/decode-barcode", { method: "POST", body: fd });
-  const data = await res.json();
-  if (res.ok && data.code) await applyScannedCode(data.code);
-  else status.textContent = data.error || "No barcode detected.";
-}
-
-function renderBarcodeSwapButtons() {
-  const preview = document.getElementById("barcode-swap-preview");
-  preview.innerHTML = "";
-  if (!barcodeSwapOptions.length) {
-    preview.classList.add("hidden");
-    return;
-  }
-  document.getElementById("barcode-swap-options-json").value = JSON.stringify(barcodeSwapOptions);
-  barcodeSwapOptions.forEach((o) => {
-    const active = barcodeAppliedSwap && barcodeAppliedSwap.label === o.label;
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = `flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left ${
-      active ? "border-rust bg-card text-ink" : "border-line bg-paper text-ink hover:border-rust"
-    }`;
-    btn.innerHTML = `<span><strong class="text-rust">[${active ? "Applied" : (o.tier || "Swap")}]</strong> ${o.label}</span><span class="font-bold text-olive tabular-nums">-${o.saved_calories} kcal</span>`;
-    btn.onclick = () => {
-      barcodeAppliedSwap = active ? null : o;
-      recalcBarcode();
-      renderBarcodeSwapButtons();
-    };
-    preview.appendChild(btn);
-  });
-  preview.classList.remove("hidden");
-}
-
-function recalcBarcode() {
-  if (!barcodeBase) return;
-  const servings = Math.max(0.5, parseFloat(document.getElementById("barcode-servings").value || "1"));
-  const saved = barcodeAppliedSwap ? Math.max(0, Number(barcodeAppliedSwap.saved_calories || 0)) : 0;
-  const deltaPro = barcodeAppliedSwap ? Number(barcodeAppliedSwap.protein_delta_g || 0) : 0;
-  const perServingCal = Math.max(0, Math.round((barcodeBase.calories * servings - saved) / servings));
-  const pro = Math.max(0, barcodeBase.protein_g * servings + deltaPro);
-
-  document.getElementById("barcode-cal").value = perServingCal;
-  document.getElementById("barcode-protein").value = pro.toFixed(1);
-
-  if (barcodeAppliedSwap) {
-    const label = `${barcodeBase.name} (${barcodeAppliedSwap.label})`;
-    document.getElementById("barcode-product-name").value = label;
-    document.getElementById("barcode-product-name-hidden").value = label;
-    document.getElementById("barcode-swap").value = barcodeAppliedSwap.detail || barcodeAppliedSwap.label;
-  } else {
-    document.getElementById("barcode-product-name").value = barcodeBase.name;
-    document.getElementById("barcode-product-name-hidden").value = barcodeBase.name;
-    document.getElementById("barcode-swap").value = barcodeBase.micro_swap || "";
-  }
-}
-
-async function lookupBarcodeCode(rawCode) {
-  const code = String(rawCode || "").replace(/\D+/g, "");
-  if (code.length < 6) return;
-  const status = document.getElementById("barcode-status");
-  status.textContent = `UPC ${code} — looking up nutrition...`;
-
-  try {
-    const res = await fetch(`/api/barcode/lookup?code=${encodeURIComponent(code)}`);
-    const data = await res.json();
-    if (res.ok && data.found) {
-      barcodeBase = {
-        name: data.name || "",
-        calories: Number(data.calories ?? 160),
-        protein_g: Number(data.protein_g ?? 2.0),
-        micro_swap: data.micro_swap || "",
-      };
-      barcodeAppliedSwap = null;
-      barcodeSwapOptions = data.swap_options || [];
-      recalcBarcode();
-      renderBarcodeSwapButtons();
-      status.textContent = `Matched: ${data.name} (${data.calories} kcal · ${data.serving || "1 serving"})`;
-      return;
-    }
-  } catch (_) {}
-
-  status.textContent = `UPC ${code} not in database—enter name and kcal below.`;
-}
-
-async function applyScannedCode(code) {
-  document.getElementById("snack_query").value = code;
-  await stopBarcodeCamera();
-  await lookupBarcodeCode(code);
-}
-
-async function stopBarcodeCamera() {
-  const readerEl = document.getElementById("barcode-reader");
-  if (html5QrScanner) {
-    try {
-      if (html5QrScanner.isScanning) await html5QrScanner.stop();
-      await html5QrScanner.clear();
-    } catch (_) {}
-    html5QrScanner = null;
-  }
-  if (readerEl) {
-    readerEl.innerHTML = "";
-    readerEl.classList.add("hidden");
-  }
 }
 
 async function detectVenue() {

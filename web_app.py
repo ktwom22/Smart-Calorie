@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import base64
 import json
 import os
+import time
 from datetime import datetime, timedelta
+from typing import Any
 from uuid import uuid4
 
-import requests
 from dotenv import load_dotenv
 from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import LoginManager, current_user, login_required
@@ -47,12 +47,22 @@ login_manager.login_view = "auth.auth"
 
 app.register_blueprint(auth_bp)
 
-SNACKS = {
-    "028400064057": ("Doritos Nacho Cheese (1 oz)", 140, 2.0),
-    "044000032029": ("Oreo Double Stuf (2 cookies)", 140, 1.0),
-}
-
 WATER_GOAL_OZ = 64
+
+_COMPONENT_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_ESTIMATE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_API_CACHE_TTL = 60 * 60 * 24
+
+DEFAULT_BURRITO_COMPONENTS = [
+    {"name": "Flour tortilla (10 in)", "serving": "1 tortilla", "calories": 210, "protein_g": 6.0, "carbs_g": 34.0, "fat_g": 5.0, "default_selected": True},
+    {"name": "Scrambled eggs", "serving": "2 large", "calories": 140, "protein_g": 12.0, "carbs_g": 1.0, "fat_g": 10.0, "default_selected": True},
+    {"name": "Shredded cheddar cheese", "serving": "1/4 cup", "calories": 110, "protein_g": 7.0, "carbs_g": 1.0, "fat_g": 9.0, "default_selected": True},
+    {"name": "Bacon crumbles", "serving": "2 strips", "calories": 86, "protein_g": 6.0, "carbs_g": 0.4, "fat_g": 6.6, "default_selected": False},
+    {"name": "Sausage crumbles", "serving": "1 oz", "calories": 105, "protein_g": 5.0, "carbs_g": 0.5, "fat_g": 9.0, "default_selected": False},
+    {"name": "Hash browns", "serving": "1/3 cup", "calories": 70, "protein_g": 1.0, "carbs_g": 10.0, "fat_g": 3.0, "default_selected": False},
+    {"name": "Salsa", "serving": "2 tbsp", "calories": 10, "protein_g": 0.4, "carbs_g": 2.0, "fat_g": 0.0, "default_selected": False},
+    {"name": "Sour cream / crema", "serving": "1 tbsp", "calories": 30, "protein_g": 0.3, "carbs_g": 0.7, "fat_g": 2.8, "default_selected": False},
+]
 
 init_db()
 
@@ -60,6 +70,24 @@ init_db()
 @login_manager.user_loader
 def load_user(user_id: str):
     return get_user_by_id(int(user_id))
+
+
+def _cache_get(store: dict[str, tuple[float, Any]], key: str) -> Any | None:
+    item = store.get(key)
+    if not item:
+        return None
+    exp, val = item
+    if time.monotonic() > exp:
+        store.pop(key, None)
+        return None
+    return val
+
+
+def _cache_set(store: dict[str, tuple[float, Any]], key: str, val: Any) -> None:
+    if len(store) > 512:
+        oldest = next(iter(store))
+        store.pop(oldest, None)
+    store[key] = (time.monotonic() + _API_CACHE_TTL, val)
 
 
 def _parse_swap_options(raw_json: str) -> list:
@@ -70,24 +98,36 @@ def _parse_swap_options(raw_json: str) -> list:
         return []
 
 
-def _default_snack_swaps(name: str, calories: int, protein_g: float) -> list:
-    half_saved = max(0, calories // 2)
-    return [
-        {
-            "tier": "Keep Anchor",
-            "label": "Pre-portioned single serving",
-            "detail": f"Pour {name} into a bowl instead of eating from the bag",
-            "saved_calories": max(20, min(half_saved, 80)),
-            "protein_delta_g": 0.0,
-        },
-        {
-            "tier": "Smart Swap",
-            "label": "Smaller portion",
-            "detail": "Split the serving and save the rest for later",
-            "saved_calories": max(40, min(half_saved, 140)),
-            "protein_delta_g": round(max(0.0, 12.0 - protein_g), 1),
-        },
-    ]
+def _build_recent_meals(user_id: int, limit: int = 12) -> list[dict[str, Any]]:
+    start_iso = (datetime.utcnow() - timedelta(days=14)).isoformat(timespec="seconds")
+    history = list_entries_since(user_id, start_iso)
+    seen: set[str] = set()
+    recents: list[dict[str, Any]] = []
+    for e in reversed(history):
+        name = (getattr(e, "name", "") or "").strip()
+        if not name:
+            continue
+        cal = int(getattr(e, "calories", 0) or 0)
+        prot = float(getattr(e, "protein_g", 0.0) or 0.0)
+        key = f"{name.lower()}|{cal}"
+        if key in seen:
+            continue
+        seen.add(key)
+        recents.append(
+            {
+                "name": name,
+                "calories": cal,
+                "protein_g": round(prot, 1),
+                "meal_slot": getattr(e, "meal_slot", "") or "Dinner",
+                "venue_name": getattr(e, "venue_name", "") or "",
+                "micro_swap": getattr(e, "micro_swap", "") or "",
+                "swap_options_json": getattr(e, "swap_options_json", "[]") or "[]",
+                "saved_calories_next_time": int(getattr(e, "saved_calories_next_time", 0) or 0),
+            }
+        )
+        if len(recents) >= limit:
+            break
+    return recents
 
 
 @app.route("/")
@@ -113,6 +153,8 @@ def dashboard():
         clean_swap = (e.micro_swap or "").replace("Next time: ", "").replace("Next time:", "").strip()
         ledger_rows.append({"entry": e, "slot": slot, "clean_swap": clean_swap, "swap_options": opts})
 
+    recent_meals = _build_recent_meals(current_user.user_id, limit=12)
+
     return render_template(
         "dashboard.html",
         profile=profile,
@@ -125,7 +167,7 @@ def dashboard():
         slot_totals=slot_totals,
         ledger_rows=ledger_rows,
         entries=entries,
-        snacks=SNACKS,
+        recent_meals=recent_meals,
         has_places=bool(os.getenv("GOOGLE_PLACES_API_KEY")),
         has_openai=bool(os.getenv("OPENAI_API_KEY")),
     )
@@ -226,6 +268,86 @@ def api_foods_search():
         return jsonify({"items": [], "error": str(exc)}), 502
 
 
+@app.route("/api/foods/components", methods=["POST"])
+@login_required
+def api_foods_components():
+    payload = request.get_json(silent=True) or {}
+    name = (payload.get("name") or "").strip()
+    if not name:
+        return jsonify({"components": []})
+
+    cache_key = " ".join(name.lower().split())
+    cached = _cache_get(_COMPONENT_CACHE, cache_key)
+    if cached is not None:
+        return jsonify({"components": cached})
+
+    if not os.getenv("OPENAI_API_KEY", "").strip():
+        return jsonify({"components": DEFAULT_BURRITO_COMPONENTS})
+
+    try:
+        client = OpenAI()
+        model = os.getenv("OPENAI_TEXT_MODEL", os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"))
+        response = client.responses.create(
+            model=model,
+            input=[
+                {
+                    "role": "system",
+                    "content": (
+                        "Given a composite food or meal (like a breakfast burrito, bowl, sandwich, or taco), "
+                        "return 6-8 concise selectable components/add-ons with realistic serving sizes, "
+                        "calories, and macros. Mark the 2-3 base items with default_selected=true."
+                    ),
+                },
+                {"role": "user", "content": f"Food: {name}"},
+            ],
+            text={
+                "format": {
+                    "type": "json_schema",
+                    "name": "food_components",
+                    "strict": True,
+                    "schema": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "components": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "additionalProperties": False,
+                                    "properties": {
+                                        "name": {"type": "string"},
+                                        "serving": {"type": "string"},
+                                        "calories": {"type": "integer"},
+                                        "protein_g": {"type": "number"},
+                                        "carbs_g": {"type": "number"},
+                                        "fat_g": {"type": "number"},
+                                        "default_selected": {"type": "boolean"},
+                                    },
+                                    "required": [
+                                        "name",
+                                        "serving",
+                                        "calories",
+                                        "protein_g",
+                                        "carbs_g",
+                                        "fat_g",
+                                        "default_selected",
+                                    ],
+                                },
+                            }
+                        },
+                        "required": ["components"],
+                    },
+                }
+            },
+        )
+        components = (json.loads(response.output_text) or {}).get("components") or DEFAULT_BURRITO_COMPONENTS
+        _cache_set(_COMPONENT_CACHE, cache_key, components)
+        return jsonify({"components": components})
+    except Exception as exc:
+        app.logger.warning("Component lookup failed for %s: %s", name, exc)
+        return jsonify({"components": DEFAULT_BURRITO_COMPONENTS})
+
+
 @app.route("/api/foods/swaps", methods=["POST"])
 @login_required
 def api_foods_swaps():
@@ -264,6 +386,12 @@ def api_foods_estimate():
     serving = (payload.get("serving") or "1 serving").strip()
     if not name:
         return jsonify({"error": "Ingredient name is required."}), 400
+
+    cache_key = f"{name.lower()}|{serving.lower()}"
+    cached = _cache_get(_ESTIMATE_CACHE, cache_key)
+    if cached is not None:
+        return jsonify(cached)
+
     if not os.getenv("OPENAI_API_KEY", "").strip():
         return jsonify({"error": "OPENAI_API_KEY is not configured."}), 400
 
@@ -300,89 +428,9 @@ def api_foods_estimate():
             }
         },
     )
-    return jsonify(json.loads(response.output_text))
-
-
-@app.route("/api/barcode/lookup")
-@login_required
-def api_barcode_lookup():
-    code = "".join(ch for ch in (request.args.get("code") or "") if ch.isdigit())
-    if len(code) < 6:
-        return jsonify({"found": False, "error": "Invalid barcode."}), 400
-
-    if code in SNACKS:
-        label, cal, protein = SNACKS[code]
-        swaps = _default_snack_swaps(label, cal, protein)
-        return jsonify({
-            "found": True,
-            "code": code,
-            "name": label,
-            "serving": "1 serving",
-            "calories": cal,
-            "protein_g": protein,
-            "micro_swap": swaps[0]["detail"],
-            "swap_options": swaps,
-        })
-
-    try:
-        resp = requests.get(
-            f"https://world.openfoodfacts.org/api/v2/product/{code}.json",
-            headers={"User-Agent": "SwapBudget/1.0 (Railway)"},
-            timeout=8,
-        )
-        if resp.ok:
-            product = (resp.json() or {}).get("product") or {}
-            name = (product.get("product_name") or product.get("product_name_en") or "").strip()
-            brand = (product.get("brands") or "").split(",")[0].strip()
-            nutr = product.get("nutriments") or {}
-            kcal = nutr.get("energy-kcal_serving")
-            protein = nutr.get("proteins_serving")
-            serving_label = (product.get("serving_size") or "1 serving").strip()
-
-            if kcal is None and nutr.get("energy-kcal_100g") is not None:
-                kcal = nutr.get("energy-kcal_100g")
-                serving_label = "100g"
-                protein = nutr.get("proteins_100g")
-
-            if name and kcal is not None:
-                display_name = f"{brand} {name}".strip() if brand and brand.lower() not in name.lower() else name
-                cal_int = max(0, int(round(float(kcal))))
-                pro_val = round(float(protein or 0.0), 1)
-                swaps = generate_item_swaps(display_name, cal_int, pro_val, qty=1.0) or _default_snack_swaps(
-                    display_name, cal_int, pro_val
-                )
-                return jsonify({
-                    "found": True,
-                    "code": code,
-                    "name": display_name,
-                    "serving": serving_label,
-                    "calories": cal_int,
-                    "protein_g": pro_val,
-                    "micro_swap": swaps[0]["detail"],
-                    "swap_options": swaps,
-                })
-    except Exception as exc:
-        app.logger.warning("OpenFoodFacts lookup failed for %s: %s", code, exc)
-
-    if os.getenv("OPENAI_API_KEY", "").strip():
-        try:
-            items = search_food_catalog(f"UPC barcode {code}", limit=1)
-            if items:
-                top = items[0]
-                return jsonify({
-                    "found": True,
-                    "code": code,
-                    "name": top.get("name") or f"Barcode {code}",
-                    "serving": top.get("serving") or "1 serving",
-                    "calories": int(top.get("calories") or 0),
-                    "protein_g": float(top.get("protein_g") or 0.0),
-                    "micro_swap": top.get("micro_swap") or "",
-                    "swap_options": top.get("swap_options") or [],
-                })
-        except Exception as exc:
-            app.logger.warning("AI barcode lookup fallback failed for %s: %s", code, exc)
-
-    return jsonify({"found": False, "code": code, "error": "Product not in database—enter name and kcal."})
+    parsed = json.loads(response.output_text)
+    _cache_set(_ESTIMATE_CACHE, cache_key, parsed)
+    return jsonify(parsed)
 
 
 @app.route("/api/vision/analyze", methods=["POST"])
@@ -408,36 +456,6 @@ def api_vision_analyze():
         return jsonify({"error": f"Vision analysis failed: {exc}"}), 502
 
     return jsonify(analysis.model_dump())
-
-
-@app.route("/api/decode-barcode", methods=["POST"])
-@login_required
-def api_decode_barcode():
-    upload = request.files.get("photo")
-    if not upload or not upload.filename:
-        return jsonify({"code": "", "error": "No photo uploaded."}), 400
-
-    if not os.getenv("OPENAI_API_KEY", "").strip():
-        return jsonify({"code": "", "error": "Browser could not read barcode and OPENAI_API_KEY is not set."}), 400
-
-    b64 = base64.b64encode(upload.read()).decode("utf-8")
-    client = OpenAI()
-    resp = client.responses.create(
-        model=os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
-        input=[
-            {
-                "role": "user",
-                "content": [
-                    {"type": "input_text", "text": "Read only the UPC/EAN barcode digits in this image. Reply with digits only, or NONE."},
-                    {"type": "input_image", "image_url": f"data:{upload.mimetype or 'image/jpeg'};base64,{b64}"},
-                ],
-            }
-        ],
-    )
-    digits = "".join(ch for ch in (resp.output_text or "") if ch.isdigit())
-    if len(digits) < 6:
-        return jsonify({"code": "", "error": "No barcode digits found in photo."}), 422
-    return jsonify({"code": digits})
 
 
 @app.route("/log/custom", methods=["POST"])
@@ -502,53 +520,46 @@ def log_custom():
     return redirect(url_for("dashboard"))
 
 
-@app.route("/log/snack", methods=["POST"])
+@app.route("/log/recent", methods=["POST"])
 @login_required
-def log_snack():
-    code_or_name = (request.form.get("snack_query") or "").strip()
-    product_name = (request.form.get("product_name") or "").strip()
-    meal_slot = (request.form.get("meal_slot") or "Snacks").strip()
+def log_recent():
+    name = (request.form.get("name") or "Recent Meal").strip()
+    meal_slot = (request.form.get("meal_slot") or "Dinner").strip()
+    venue_name = (request.form.get("venue_name") or "").strip()
     micro_swap = (request.form.get("micro_swap") or "").strip()
     swap_options_json = (request.form.get("swap_options_json") or "[]").strip() or "[]"
     try:
         servings = max(0.5, float(request.form.get("servings", 1.0)))
     except ValueError:
         servings = 1.0
-
-    if code_or_name in SNACKS and not product_name:
-        label, base_cal, protein = SNACKS[code_or_name]
-    else:
-        try:
-            base_cal = max(0, int(request.form.get("fallback_cal", 160)))
-        except ValueError:
-            base_cal = 160
-        try:
-            protein = max(0.0, float(request.form.get("protein_g", 2.0)))
-        except ValueError:
-            protein = 2.0
-        label = product_name or code_or_name or "Snack"
-
-    opts = _parse_swap_options(swap_options_json)
-    if not opts:
-        opts = _default_snack_swaps(label, base_cal, protein)
-        swap_options_json = json.dumps(opts)
-
-    saved_next = max((int(o.get("saved_calories") or 0) for o in opts), default=60)
+    try:
+        base_cal = max(0, int(request.form.get("calories", 0)))
+    except ValueError:
+        base_cal = 0
+    try:
+        base_protein = max(0.0, float(request.form.get("protein_g", 0.0)))
+    except ValueError:
+        base_protein = 0.0
+    try:
+        saved_next = max(0, int(request.form.get("saved_calories_next_time", 0)))
+    except ValueError:
+        saved_next = 0
 
     entry = LoggedEntry(
         entry_id=str(uuid4()),
-        mode="snack",
+        mode="recent",
         meal_slot=meal_slot,
-        name=f"{label} ({servings:g}x)",
+        venue_name=venue_name,
+        name=name if servings == 1.0 else f"{name} ({servings:g}x)",
         calories=round(base_cal * servings),
-        protein_g=round(protein * servings, 1),
-        micro_swap=micro_swap or "Pair with a protein side or pre-portion before sitting down.",
+        protein_g=round(base_protein * servings, 1),
+        micro_swap=micro_swap,
         swap_options_json=swap_options_json,
         saved_calories_next_time=saved_next,
         locked_at_log=True,
     )
     add_meal_entry(current_user.user_id, entry)
-    flash(f"Logged {entry.name} ({entry.calories} kcal, finalized).", "ok")
+    flash(f"Re-logged {entry.name} ({entry.calories} kcal, finalized).", "ok")
     return redirect(url_for("dashboard"))
 
 
