@@ -29,6 +29,7 @@ from models import (
 )
 from services import (
     analyze_meal_image,
+    detect_yesterday_chain_nudge,
     generate_item_swaps,
     generate_weekly_recap,
     nearby_restaurants,
@@ -237,6 +238,22 @@ def api_foods_swaps():
         return jsonify({"options": []})
     options = generate_item_swaps(name, calories, protein_g, qty=qty)
     return jsonify({"options": options})
+
+
+@app.route("/api/foods/nudge", methods=["POST"])
+@login_required
+def api_foods_nudge():
+    payload = request.get_json(silent=True) or {}
+    name = (payload.get("name") or "").strip()
+    meal_slot = (payload.get("meal_slot") or "Breakfast").strip()
+    if not name:
+        return jsonify({"nudge": None})
+
+    today_prefix = datetime.utcnow().strftime("%Y-%m-%d")
+    start_iso = (datetime.utcnow() - timedelta(days=3)).isoformat(timespec="seconds")
+    recent_entries = list_entries_since(current_user.user_id, start_iso)
+    nudge = detect_yesterday_chain_nudge(recent_entries, name, meal_slot, today_prefix)
+    return jsonify({"nudge": nudge})
 
 
 @app.route("/api/foods/estimate", methods=["POST"])

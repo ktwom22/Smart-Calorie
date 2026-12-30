@@ -190,7 +190,7 @@
 
     <div id="venue-list" class="mt-2.5 flex flex-wrap gap-1.5"></div>
 
-    <!-- 1. Fast Predictive Food Search + Pre-Lock Swap Modifiers -->
+    <!-- 1. Fast Predictive Food Search + Yesterday Nudge + Pre-Lock Adjust Modifiers -->
     <div id="tab-manual" class="mt-4 space-y-3 rounded-2xl border border-line bg-card p-4">
       <label class="block text-[11px] font-bold uppercase tracking-widest text-muted">
         Fast Food / Drink Search (DB + AI Fallback)
@@ -202,8 +202,16 @@
       <div id="manual-search-status" class="text-xs text-muted"></div>
       <div id="manual-results" class="divide-y divide-line rounded-xl border border-line bg-paper"></div>
 
+      <div id="manual-chain-nudge" class="hidden rounded-xl border border-rust/50 bg-paper p-3 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-bold uppercase tracking-wider text-rust">Yesterday Pattern</span>
+          <span id="manual-nudge-net" class="font-extrabold text-olive tabular-nums"></span>
+        </div>
+        <p id="manual-nudge-text" class="mt-1 text-ink"></p>
+      </div>
+
       <div id="manual-swap-preview" class="hidden space-y-1.5 rounded-xl border border-line bg-paper p-3 text-xs">
-        <div class="font-bold uppercase tracking-wider text-rust">Tap a swap to adjust before locking</div>
+        <div class="font-bold uppercase tracking-wider text-rust">Tap an adjustment before locking</div>
         <div id="manual-swap-options" class="space-y-1.5"></div>
       </div>
 
@@ -462,6 +470,18 @@ function runPredictiveSearch(query, boxId, statusId, onPick) {
   }, 500);
 }
 
+function renderManualChainNudge(nudge) {
+  const box = document.getElementById("manual-chain-nudge");
+  if (!nudge) {
+    box.classList.add("hidden");
+    return;
+  }
+  document.getElementById("manual-nudge-net").textContent =
+    `${nudge.net_saved_calories > 0 ? "+" : ""}${nudge.net_saved_calories} kcal net`;
+  document.getElementById("manual-nudge-text").textContent = nudge.message;
+  box.classList.remove("hidden");
+}
+
 async function selectManualFood(item) {
   manualBase = item;
   manualAppliedSwap = null;
@@ -475,20 +495,30 @@ async function selectManualFood(item) {
   recalcManual();
 
   try {
-    const res = await fetch("/api/foods/swaps", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: item.name,
-        calories: item.calories,
-        protein_g: item.protein_g,
-        qty: qty,
+    const [swapsRes, nudgeRes] = await Promise.all([
+      fetch("/api/foods/swaps", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: item.name,
+          calories: item.calories,
+          protein_g: item.protein_g,
+          qty: qty,
+        }),
       }),
-    });
-    const data = await res.json();
-    manualSwapOptions = data.options || [];
+      fetch("/api/foods/nudge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: item.name, meal_slot: currentSlot }),
+      }),
+    ]);
+    const swapsData = await swapsRes.json();
+    const nudgeData = await nudgeRes.json();
+    manualSwapOptions = swapsData.options || [];
+    renderManualChainNudge(nudgeData.nudge);
   } catch (_) {
     manualSwapOptions = [];
+    renderManualChainNudge(null);
   }
   renderManualSwapButtons();
 }
@@ -497,19 +527,24 @@ function renderManualSwapButtons() {
   const preview = document.getElementById("manual-swap-preview");
   const list = document.getElementById("manual-swap-options");
   list.innerHTML = "";
-  if (!manualSwapOptions.length) {
+
+  const adjustOpts = manualSwapOptions.filter((o) => (o.kind || "adjust") === "adjust");
+  const nextTimeOpts = manualSwapOptions.filter((o) => o.kind === "next_time");
+
+  if (!adjustOpts.length && !nextTimeOpts.length) {
     preview.classList.add("hidden");
     return;
   }
   document.getElementById("manual-swap-options-json").value = JSON.stringify(manualSwapOptions);
-  manualSwapOptions.forEach((o) => {
+
+  adjustOpts.forEach((o) => {
     const active = manualAppliedSwap && manualAppliedSwap.label === o.label;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = `flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left ${
       active ? "border-rust bg-card text-ink" : "border-line bg-paper text-ink hover:border-rust"
     }`;
-    btn.innerHTML = `<span><strong class="text-rust">[${active ? "Applied" : (o.tier || "Swap")}]</strong> ${o.label} <span class="text-muted">— ${o.detail}</span></span><span class="shrink-0 font-bold text-olive tabular-nums">-${o.saved_calories} kcal</span>`;
+    btn.innerHTML = `<span><strong class="text-rust">[${active ? "Applied" : "Adjust"}]</strong> ${o.label} <span class="text-muted">— ${o.detail}</span></span><span class="shrink-0 font-bold text-olive tabular-nums">-${o.saved_calories} kcal</span>`;
     btn.onclick = () => {
       manualAppliedSwap = active ? null : o;
       recalcManual();
@@ -517,6 +552,21 @@ function renderManualSwapButtons() {
     };
     list.appendChild(btn);
   });
+
+  if (nextTimeOpts.length) {
+    const header = document.createElement("div");
+    header.className = "pt-2 text-[10px] font-bold uppercase tracking-wider text-muted";
+    header.textContent = "Next time swaps (separate items — won't alter this entry)";
+    list.appendChild(header);
+
+    nextTimeOpts.forEach((o) => {
+      const card = document.createElement("div");
+      card.className = "flex items-center justify-between gap-2 rounded-lg border border-line/70 bg-card/60 px-2.5 py-2 text-muted";
+      card.innerHTML = `<span><strong class="text-ink">${o.label}</strong> — ${o.detail}</span><span class="shrink-0 font-semibold text-rust tabular-nums">-${o.saved_calories} kcal</span>`;
+      list.appendChild(card);
+    });
+  }
+
   preview.classList.remove("hidden");
 }
 

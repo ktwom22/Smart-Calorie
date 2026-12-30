@@ -48,6 +48,37 @@ ADD_ON_KEYWORDS = (
     "side of",
 )
 
+REPLACEMENT_KEYWORDS = (
+    "granola bar",
+    "uncrustables",
+    "sandwich",
+    "oatmeal",
+    "cereal",
+    "replace with",
+    "swap for",
+)
+
+SWAP_OPTION_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "tier": {"type": "string"},
+        "kind": {"type": "string", "enum": ["adjust", "next_time"]},
+        "label": {"type": "string"},
+        "detail": {"type": "string"},
+        "saved_calories": {"type": "integer"},
+        "protein_delta_g": {"type": "number"},
+    },
+    "required": [
+        "tier",
+        "kind",
+        "label",
+        "detail",
+        "saved_calories",
+        "protein_delta_g",
+    ],
+}
+
 
 class IngredientItem(BaseModel):
     name: str
@@ -61,6 +92,7 @@ class IngredientItem(BaseModel):
 
 class SwapOption(BaseModel):
     tier: str
+    kind: str = "adjust"
     label: str
     detail: str
     saved_calories: int = Field(ge=0)
@@ -105,6 +137,17 @@ class DownstreamSwap(BaseModel):
     avoided_snack_calories: int = Field(ge=0)
     net_saved_calories: int
     evidence: str
+
+
+class ChainNudge(BaseModel):
+    trigger_food: str
+    yesterday_day: str
+    yesterday_snack_calories: int = Field(ge=0)
+    suggested_addition: str
+    added_calories: int = Field(ge=0)
+    protein_added_g: float = Field(ge=0.0)
+    net_saved_calories: int
+    message: str
 
 
 class WeeklyRecap(BaseModel):
@@ -192,13 +235,84 @@ def _clean_serving(size: float | None, unit: str) -> str:
     return f"{size:g} {u}"
 
 
+def _normalize_tokens(text: str) -> set[str]:
+    stop = {"the", "a", "an", "with", "and", "of", "for", "in", "on", "g", "oz", "x"}
+    return {
+        t
+        for t in re.findall(r"[a-z0-9]+", (text or "").lower())
+        if len(t) > 2 and t not in stop
+    }
+
+
+def detect_yesterday_chain_nudge(
+    entries: list[Any],
+    food_name: str,
+    meal_slot: str,
+    today_prefix: str,
+) -> dict[str, Any] | None:
+    """Return a yesterday-based chain nudge when a repeated breakfast preceded snacks."""
+    if (meal_slot or "").lower() != "breakfast":
+        return None
+    target_tokens = _normalize_tokens(food_name)
+    if not target_tokens:
+        return None
+
+    by_day: dict[str, list[Any]] = defaultdict(list)
+    for e in entries:
+        day = str(getattr(e, "created_at", "") or "")[:10]
+        if day and day != today_prefix:
+            by_day[day].append(e)
+
+    for day in sorted(by_day.keys(), reverse=True)[:2]:
+        day_entries = by_day[day]
+        matched_breakfast = False
+        for e in day_entries:
+            slot = (getattr(e, "meal_slot", "") or "").lower()
+            if slot == "breakfast":
+                e_tokens = _normalize_tokens(getattr(e, "name", ""))
+                if target_tokens & e_tokens:
+                    matched_breakfast = True
+                    break
+        if not matched_breakfast:
+            continue
+
+        snack_kcal = sum(
+            int(getattr(e, "calories", 0) or 0)
+            for e in day_entries
+            if (getattr(e, "meal_slot", "") or "").lower() == "snacks"
+            or getattr(e, "mode", "") == "snack"
+        )
+        if snack_kcal < 150:
+            continue
+
+        added_kcal = 150
+        protein_g = 15.0
+        net_saved = snack_kcal - added_kcal
+        return ChainNudge(
+            trigger_food=food_name,
+            yesterday_day=day,
+            yesterday_snack_calories=snack_kcal,
+            suggested_addition="1/2 cup non-fat Greek yogurt + berries",
+            added_calories=added_kcal,
+            protein_added_g=protein_g,
+            net_saved_calories=net_saved,
+            message=(
+                f"On {day}, you had {food_name} for breakfast and {snack_kcal} kcal in snacks. "
+                f"Adding ~{added_kcal} kcal ({protein_g:g}g P) of yogurt/berries may curb that "
+                f"({net_saved:+d} kcal net if avoided)."
+            ),
+        ).model_dump()
+
+    return None
+
+
 def generate_item_swaps(
     name: str,
     calories: int,
     protein_g: float,
     qty: float = 1.0,
 ) -> list[dict[str, Any]]:
-    """Generate strictly honest, quantity-aware direct calorie cuts for one item."""
+    """Return in-item adjustments first, plus optional next-time replacements."""
     if not os.getenv("OPENAI_API_KEY", "").strip() or calories <= 0:
         return []
     try:
@@ -209,13 +323,14 @@ def generate_item_swaps(
                 {
                     "role": "system",
                     "content": (
-                        "You are a strict nutrition coach. Return up to 2 direct swap options "
-                        "for NEXT time that genuinely REDUCE calories on this exact item.\n"
-                        "Rules:\n"
-                        "1. Respect qty: if qty <= 1, NEVER suggest '1 piece' or a smaller count as a cut.\n"
-                        "2. Every option must be a real calorie cut (skip icing/glaze/sauce, or lower-cal substitute).\n"
-                        "3. NEVER claim adding food (like Greek yogurt, berries, or pairings) saves calories.\n"
-                        "4. saved_calories must be > 0 and strictly less than calories."
+                        "You are a strict nutrition coach. Return up to 3 options for this food:\n"
+                        "1. Prioritize kind='adjust' (in-item modifiers on THIS exact food, e.g. "
+                        "'Skip icing packet', 'Use half icing packet', 'Light glaze') that reduce calories.\n"
+                        "2. Optionally include 1 kind='next_time' replacement if a different breakfast "
+                        "would save calories next time.\n"
+                        "3. NEVER suggest adding food (yogurt, berries, pairings) as saving calories.\n"
+                        "4. Respect qty: if qty <= 1, never cut piece count.\n"
+                        "5. saved_calories must be > 0 and strictly less than calories."
                     ),
                 },
                 {
@@ -234,24 +349,7 @@ def generate_item_swaps(
                         "properties": {
                             "options": {
                                 "type": "array",
-                                "items": {
-                                    "type": "object",
-                                    "additionalProperties": False,
-                                    "properties": {
-                                        "tier": {"type": "string"},
-                                        "label": {"type": "string"},
-                                        "detail": {"type": "string"},
-                                        "saved_calories": {"type": "integer"},
-                                        "protein_delta_g": {"type": "number"},
-                                    },
-                                    "required": [
-                                        "tier",
-                                        "label",
-                                        "detail",
-                                        "saved_calories",
-                                        "protein_delta_g",
-                                    ],
-                                },
+                                "items": SWAP_OPTION_SCHEMA,
                             }
                         },
                         "required": ["options"],
@@ -261,7 +359,7 @@ def generate_item_swaps(
         )
         parsed = ItemSwapsResponse.model_validate(json.loads(resp.output_text))
         cleaned: list[dict[str, Any]] = []
-        for opt in parsed.options[:2]:
+        for opt in parsed.options[:3]:
             saved = int(opt.saved_calories)
             combined_text = f"{opt.label} {opt.detail}".lower()
             if saved <= 0 or saved >= calories:
@@ -272,8 +370,29 @@ def generate_item_swaps(
                 r"\b(1|one)\s+(piece|pastry|strudel|cookie|slice)\b", combined_text
             ):
                 continue
-            cleaned.append(opt.model_dump())
-        return cleaned
+            kind = opt.kind if opt.kind in ("adjust", "next_time") else "adjust"
+            if kind == "adjust" and any(k in combined_text for k in REPLACEMENT_KEYWORDS):
+                kind = "next_time"
+            data = opt.model_dump()
+            data["kind"] = kind
+            cleaned.append(data)
+
+        if not any(o["kind"] == "adjust" for o in cleaned) and any(
+            w in name.lower() for w in ("strudel", "pastry", "toaster", "donut", "danish")
+        ):
+            icing_cut = min(90, max(40, round(calories * 0.22)))
+            cleaned.insert(
+                0,
+                {
+                    "tier": "Adjust",
+                    "kind": "adjust",
+                    "label": "Skip the icing packet",
+                    "detail": "Leave off the icing packet before locking",
+                    "saved_calories": icing_cut,
+                    "protein_delta_g": 0.0,
+                },
+            )
+        return cleaned[:3]
     except Exception:
         return []
 
@@ -404,7 +523,7 @@ def search_food_catalog(query: str, limit: int = 8) -> list[dict[str, Any]]:
     if len(cleaned) < 2:
         return []
 
-    cache_key = f"v3:{limit}:{cleaned}"
+    cache_key = f"v4:{limit}:{cleaned}"
     cached = _get_cached_food_search(cache_key)
     if cached is not None:
         return cached[:limit]
@@ -465,24 +584,7 @@ def search_food_catalog(query: str, limit: int = 8) -> list[dict[str, Any]]:
                                         "saved_calories_next_time": {"type": "integer"},
                                         "swap_options": {
                                             "type": "array",
-                                            "items": {
-                                                "type": "object",
-                                                "additionalProperties": False,
-                                                "properties": {
-                                                    "tier": {"type": "string"},
-                                                    "label": {"type": "string"},
-                                                    "detail": {"type": "string"},
-                                                    "saved_calories": {"type": "integer"},
-                                                    "protein_delta_g": {"type": "number"},
-                                                },
-                                                "required": [
-                                                    "tier",
-                                                    "label",
-                                                    "detail",
-                                                    "saved_calories",
-                                                    "protein_delta_g",
-                                                ],
-                                            },
+                                            "items": SWAP_OPTION_SCHEMA,
                                         },
                                     },
                                     "required": [
@@ -592,24 +694,7 @@ def analyze_meal_image(
                         "estimated_savings_next_time": {"type": "integer"},
                         "swap_options": {
                             "type": "array",
-                            "items": {
-                                "type": "object",
-                                "additionalProperties": False,
-                                "properties": {
-                                    "tier": {"type": "string"},
-                                    "label": {"type": "string"},
-                                    "detail": {"type": "string"},
-                                    "saved_calories": {"type": "integer"},
-                                    "protein_delta_g": {"type": "number"},
-                                },
-                                "required": [
-                                    "tier",
-                                    "label",
-                                    "detail",
-                                    "saved_calories",
-                                    "protein_delta_g",
-                                ],
-                            },
+                            "items": SWAP_OPTION_SCHEMA,
                         },
                     },
                     "required": [
