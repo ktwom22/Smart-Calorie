@@ -7,6 +7,8 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
+from werkzeug.middleware.proxy_fix import ProxyFix
+
 from dotenv import load_dotenv
 from flask import Flask, flash, jsonify, redirect, render_template, request, session, url_for
 from flask_login import LoginManager, current_user, login_required
@@ -43,6 +45,8 @@ from services import (
 load_dotenv()
 
 app = Flask(__name__)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SECRET_KEY"] = os.getenv("FLASK_SECRET_KEY", "dev-change-me")
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
 
