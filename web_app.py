@@ -36,6 +36,7 @@ from services import (
     generate_item_swaps,
     generate_weekly_recap,
     nearby_restaurants,
+    parse_natural_dump,
     search_food_catalog,
 )
 
@@ -348,6 +349,16 @@ def api_foods_search():
     except Exception as exc:
         app.logger.error("AI food search failed: %s", exc)
         return jsonify({"items": [], "error": str(exc)}), 502
+
+
+@app.route("/api/foods/dump", methods=["POST"])
+@login_required
+def api_foods_dump():
+    payload = request.get_json(silent=True) or {}
+    text = (payload.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "Type a quick meal line first."}), 400
+    return jsonify(parse_natural_dump(text))
 
 
 @app.route("/api/foods/components", methods=["POST"])

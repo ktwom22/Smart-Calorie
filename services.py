@@ -129,6 +129,7 @@ class FoodCatalogItem(BaseModel):
     protein_g: float = Field(ge=0.0)
     carbs_g: float = Field(ge=0.0)
     fat_g: float = Field(ge=0.0)
+    source: str = "plate"
     micro_swap: str = ""
     saved_calories_next_time: int = Field(ge=0, default=0)
     swap_options: list[SwapOption] = Field(default_factory=list)
@@ -183,6 +184,7 @@ COMMON_PLATES: list[dict[str, Any]] = [
         "protein_g": 42.0,
         "carbs_g": 28.0,
         "fat_g": 26.0,
+        "source": "plate",
         "micro_swap": "Sauce & cheese on side or bake cutlet",
         "saved_calories_next_time": 140,
         "swap_options": [],
@@ -194,6 +196,7 @@ COMMON_PLATES: list[dict[str, Any]] = [
         "protein_g": 24.0,
         "carbs_g": 38.0,
         "fat_g": 25.0,
+        "source": "plate",
         "micro_swap": "Swap to bowl or half tortilla",
         "saved_calories_next_time": 120,
         "swap_options": [],
@@ -205,6 +208,7 @@ COMMON_PLATES: list[dict[str, Any]] = [
         "protein_g": 21.0,
         "carbs_g": 16.0,
         "fat_g": 21.0,
+        "source": "plate",
         "micro_swap": "Trim 1 strip bacon or use dry toast",
         "saved_calories_next_time": 80,
         "swap_options": [],
@@ -216,6 +220,7 @@ COMMON_PLATES: list[dict[str, Any]] = [
         "protein_g": 44.0,
         "carbs_g": 48.0,
         "fat_g": 14.0,
+        "source": "plate",
         "micro_swap": "Light dressing or half rice",
         "saved_calories_next_time": 110,
         "swap_options": [],
@@ -227,6 +232,7 @@ COMMON_PLATES: list[dict[str, Any]] = [
         "protein_g": 29.0,
         "carbs_g": 54.0,
         "fat_g": 19.0,
+        "source": "plate",
         "micro_swap": "Swap chips for side salad or fruit",
         "saved_calories_next_time": 120,
         "swap_options": [],
@@ -238,6 +244,7 @@ COMMON_PLATES: list[dict[str, Any]] = [
         "protein_g": 31.0,
         "carbs_g": 26.0,
         "fat_g": 24.0,
+        "source": "plate",
         "micro_swap": "Sauce on side or grilled tenders",
         "saved_calories_next_time": 110,
         "swap_options": [],
@@ -249,6 +256,7 @@ COMMON_PLATES: list[dict[str, Any]] = [
         "protein_g": 30.0,
         "carbs_g": 40.0,
         "fat_g": 30.0,
+        "source": "plate",
         "micro_swap": "Single patty or skip mayo",
         "saved_calories_next_time": 150,
         "swap_options": [],
@@ -260,10 +268,22 @@ COMMON_PLATES: list[dict[str, Any]] = [
         "protein_g": 27.0,
         "carbs_g": 42.0,
         "fat_g": 19.0,
+        "source": "plate",
         "micro_swap": "Extra lime/salsa, lighter crema",
         "saved_calories_next_time": 90,
         "swap_options": [],
     },
+]
+
+DUMP_PRESETS: list[tuple[str, dict[str, Any]]] = [
+    ("egg", {"name": "Eggs", "serving": "1 large", "calories": 72, "protein_g": 6.0, "carbs_g": 0.4, "fat_g": 5.0}),
+    ("bacon", {"name": "Bacon", "serving": "1 strip", "calories": 43, "protein_g": 3.0, "carbs_g": 0.2, "fat_g": 3.3}),
+    ("cheese", {"name": "Cheddar cheese", "serving": "1/4 cup", "calories": 110, "protein_g": 7.0, "carbs_g": 1.0, "fat_g": 9.0}),
+    ("tortilla", {"name": "Flour tortilla", "serving": "10 in", "calories": 210, "protein_g": 6.0, "carbs_g": 34.0, "fat_g": 5.0}),
+    ("salsa", {"name": "Salsa", "serving": "2 tbsp", "calories": 10, "protein_g": 0.4, "carbs_g": 2.0, "fat_g": 0.0}),
+    ("latte", {"name": "Iced latte", "serving": "16 oz", "calories": 130, "protein_g": 8.0, "carbs_g": 13.0, "fat_g": 4.5}),
+    ("rice", {"name": "Cooked rice", "serving": "1/2 cup", "calories": 105, "protein_g": 2.0, "carbs_g": 22.0, "fat_g": 0.2}),
+    ("chicken", {"name": "Chicken breast", "serving": "4 oz", "calories": 185, "protein_g": 35.0, "carbs_g": 0.0, "fat_g": 4.0}),
 ]
 
 
@@ -365,6 +385,71 @@ def _is_noisy_match(name: str, query_tokens: set[str]) -> bool:
     return any(tok in low and tok not in query_tokens for tok in NOISE_TOKENS)
 
 
+def parse_natural_dump(text: str) -> dict[str, Any]:
+    """Turn a 1-line meal dump like '2 eggs, cheddar, salsa, iced latte' into editable items."""
+    raw = (text or "").strip()
+    parts = [p.strip() for p in re.split(r",|\+|\band\b|;", raw, flags=re.I) if p.strip()]
+    items: list[dict[str, Any]] = []
+
+    for part in parts[:8]:
+        m = re.match(r"^(\d+(?:\.\d+)?)\s*(.+)$", part)
+        qty = float(m.group(1)) if m else 1.0
+        label = (m.group(2) if m else part).strip()
+        low = label.lower()
+
+        preset = next((val for key, val in DUMP_PRESETS if key in low), None)
+        if preset:
+            items.append(
+                {
+                    "name": label.title(),
+                    "serving": preset["serving"],
+                    "qty": qty,
+                    "calories": preset["calories"],
+                    "protein_g": preset["protein_g"],
+                    "carbs_g": preset["carbs_g"],
+                    "fat_g": preset["fat_g"],
+                }
+            )
+        else:
+            plates = _match_common_plates(label)
+            if plates:
+                top = plates[0]
+                items.append(
+                    {
+                        "name": top["name"],
+                        "serving": top["serving"],
+                        "qty": qty,
+                        "calories": top["calories"],
+                        "protein_g": top["protein_g"],
+                        "carbs_g": top["carbs_g"],
+                        "fat_g": top["fat_g"],
+                    }
+                )
+            else:
+                items.append(
+                    {
+                        "name": label.title(),
+                        "serving": "1 serving",
+                        "qty": qty,
+                        "calories": 140,
+                        "protein_g": 6.0,
+                        "carbs_g": 14.0,
+                        "fat_g": 6.0,
+                    }
+                )
+
+    title = raw[:56].strip().title() if raw else "Quick Plate"
+    total_cal = sum(round(i["calories"] * i["qty"]) for i in items)
+    total_pro = round(sum(i["protein_g"] * i["qty"] for i in items), 1)
+    swaps = generate_item_swaps(title, total_cal, total_pro, qty=1.0)
+    return {
+        "title": title,
+        "ingredients": items,
+        "swap_options": swaps,
+        "saved_calories_next_time": max((o["saved_calories"] for o in swaps), default=0),
+    }
+
+
 def detect_yesterday_chain_nudge(
     entries: list[Any],
     food_name: str,
@@ -434,8 +519,20 @@ def generate_item_swaps(
     qty: float = 1.0,
 ) -> list[dict[str, Any]]:
     """Return in-item adjustments first, plus optional next-time replacements."""
-    if not os.getenv("OPENAI_API_KEY", "").strip() or calories <= 0:
+    if calories <= 0:
         return []
+    if not os.getenv("OPENAI_API_KEY", "").strip():
+        cut = max(50, int(round(calories * 0.2)))
+        return [
+            {
+                "tier": "Adjust",
+                "kind": "adjust",
+                "label": "Trim sauces & cheese",
+                "detail": "Lighter toppings before locking",
+                "saved_calories": cut,
+                "protein_delta_g": 0.0,
+            }
+        ]
     try:
         client = _client()
         resp = client.responses.create(
@@ -445,11 +542,9 @@ def generate_item_swaps(
                     "role": "system",
                     "content": (
                         "You are a strict nutrition coach. Return up to 3 options for this food:\n"
-                        "1. Prioritize kind='adjust' (in-item modifiers on THIS exact food, e.g. "
-                        "'Skip icing packet', 'Use half icing packet', 'Light glaze') that reduce calories.\n"
-                        "2. Optionally include 1 kind='next_time' replacement if a different breakfast "
-                        "would save calories next time.\n"
-                        "3. NEVER suggest adding food (yogurt, berries, pairings) as saving calories.\n"
+                        "1. Prioritize kind='adjust' (in-item modifiers on THIS exact food) that reduce calories.\n"
+                        "2. Optionally include 1 kind='next_time' replacement.\n"
+                        "3. NEVER suggest adding food as saving calories.\n"
                         "4. Respect qty: if qty <= 1, never cut piece count.\n"
                         "5. saved_calories must be > 0 and strictly less than calories."
                     ),
@@ -577,6 +672,7 @@ def _search_openfoodfacts(query: str, limit: int) -> list[dict[str, Any]]:
                 "protein_g": round(float(protein or 0.0), 1),
                 "carbs_g": round(float(carbs or 0.0), 1),
                 "fat_g": round(float(fat or 0.0), 1),
+                "source": "catalog",
                 "micro_swap": "",
                 "saved_calories_next_time": 0,
                 "swap_options": [],
@@ -639,6 +735,7 @@ def _search_usda(query: str, limit: int) -> list[dict[str, Any]]:
                 "protein_g": round(protein, 1),
                 "carbs_g": round(carbs, 1),
                 "fat_g": round(fat, 1),
+                "source": "usda",
                 "micro_swap": "",
                 "saved_calories_next_time": 0,
                 "swap_options": [],
@@ -650,12 +747,12 @@ def _search_usda(query: str, limit: int) -> list[dict[str, Any]]:
     return items
 
 
-def search_food_catalog(query: str, limit: int = 8) -> list[dict[str, Any]]:
+def search_food_catalog(query: str, limit: int = 6) -> list[dict[str, Any]]:
     cleaned = " ".join((query or "").strip().lower().split())
     if len(cleaned) < 2:
         return []
 
-    cache_key = f"v4:{limit}:{cleaned}"
+    cache_key = f"v5:{limit}:{cleaned}"
     cached = _get_cached_food_search(cache_key)
     if cached is not None:
         return cached[:limit]
@@ -686,7 +783,7 @@ def search_food_catalog(query: str, limit: int = 8) -> list[dict[str, Any]]:
                 {
                     "role": "system",
                     "content": (
-                        "Return up to 6 concise, realistic food/drink/restaurant matches for the query. "
+                        "Return up to 5 concise, realistic food/drink/restaurant matches for the query. "
                         "Use clean title case names and standard units (g, oz, cup)."
                     ),
                 },
@@ -713,6 +810,7 @@ def search_food_catalog(query: str, limit: int = 8) -> list[dict[str, Any]]:
                                         "protein_g": {"type": "number"},
                                         "carbs_g": {"type": "number"},
                                         "fat_g": {"type": "number"},
+                                        "source": {"type": "string"},
                                         "micro_swap": {"type": "string"},
                                         "saved_calories_next_time": {"type": "integer"},
                                         "swap_options": {
@@ -727,6 +825,7 @@ def search_food_catalog(query: str, limit: int = 8) -> list[dict[str, Any]]:
                                         "protein_g",
                                         "carbs_g",
                                         "fat_g",
+                                        "source",
                                         "micro_swap",
                                         "saved_calories_next_time",
                                         "swap_options",
