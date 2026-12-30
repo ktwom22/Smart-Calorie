@@ -6,6 +6,7 @@ import os
 from datetime import datetime, timedelta
 from uuid import uuid4
 
+import requests
 from dotenv import load_dotenv
 from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import LoginManager, current_user, login_required
@@ -60,6 +61,26 @@ def _parse_swap_options(raw_json: str) -> list:
         return data if isinstance(data, list) else []
     except Exception:
         return []
+
+
+def _default_snack_swaps(name: str, calories: int, protein_g: float) -> list:
+    half_saved = max(0, calories // 2)
+    return [
+        {
+            "tier": "Keep Anchor",
+            "label": "Pre-portioned single serving",
+            "detail": f"Pour {name} into a bowl instead of eating from the bag",
+            "saved_calories": max(20, min(half_saved, 80)),
+            "protein_delta_g": 0.0,
+        },
+        {
+            "tier": "Smart Swap",
+            "label": "High-protein pairing",
+            "detail": "Split the bag and add Greek yogurt or jerky on the side",
+            "saved_calories": max(40, min(half_saved, 140)),
+            "protein_delta_g": round(max(0.0, 12.0 - protein_g), 1),
+        },
+    ]
 
 
 @app.route("/")
@@ -245,6 +266,86 @@ def api_foods_estimate():
     return jsonify(json.loads(response.output_text))
 
 
+@app.route("/api/barcode/lookup")
+@login_required
+def api_barcode_lookup():
+    code = "".join(ch for ch in (request.args.get("code") or "") if ch.isdigit())
+    if len(code) < 6:
+        return jsonify({"found": False, "error": "Invalid barcode."}), 400
+
+    if code in SNACKS:
+        label, cal, protein = SNACKS[code]
+        swaps = _default_snack_swaps(label, cal, protein)
+        return jsonify({
+            "found": True,
+            "code": code,
+            "name": label,
+            "serving": "1 serving",
+            "calories": cal,
+            "protein_g": protein,
+            "micro_swap": swaps[0]["detail"],
+            "swap_options": swaps,
+        })
+
+    try:
+        resp = requests.get(
+            f"https://world.openfoodfacts.org/api/v2/product/{code}.json",
+            headers={"User-Agent": "SwapBudget/1.0 (Railway)"},
+            timeout=8,
+        )
+        if resp.ok:
+            product = (resp.json() or {}).get("product") or {}
+            name = (product.get("product_name") or product.get("product_name_en") or "").strip()
+            brand = (product.get("brands") or "").split(",")[0].strip()
+            nutr = product.get("nutriments") or {}
+            kcal = nutr.get("energy-kcal_serving")
+            protein = nutr.get("proteins_serving")
+            serving_label = (product.get("serving_size") or "1 serving").strip()
+
+            if kcal is None and nutr.get("energy-kcal_100g") is not None:
+                kcal = nutr.get("energy-kcal_100g")
+                serving_label = "100g"
+                protein = nutr.get("proteins_100g")
+
+            if name and kcal is not None:
+                display_name = f"{brand} {name}".strip() if brand and brand.lower() not in name.lower() else name
+                cal_int = max(0, int(round(float(kcal))))
+                pro_val = round(float(protein or 0.0), 1)
+                swaps = _default_snack_swaps(display_name, cal_int, pro_val)
+                return jsonify({
+                    "found": True,
+                    "code": code,
+                    "name": display_name,
+                    "serving": serving_label,
+                    "calories": cal_int,
+                    "protein_g": pro_val,
+                    "micro_swap": swaps[0]["detail"],
+                    "swap_options": swaps,
+                })
+    except Exception as exc:
+        app.logger.warning("OpenFoodFacts lookup failed for %s: %s", code, exc)
+
+    if os.getenv("OPENAI_API_KEY", "").strip():
+        try:
+            items = search_food_catalog(f"UPC barcode {code}", limit=1)
+            if items:
+                top = items[0]
+                return jsonify({
+                    "found": True,
+                    "code": code,
+                    "name": top.get("name") or f"Barcode {code}",
+                    "serving": top.get("serving") or "1 serving",
+                    "calories": int(top.get("calories") or 0),
+                    "protein_g": float(top.get("protein_g") or 0.0),
+                    "micro_swap": top.get("micro_swap") or "",
+                    "swap_options": top.get("swap_options") or [],
+                })
+        except Exception as exc:
+            app.logger.warning("AI barcode lookup fallback failed for %s: %s", code, exc)
+
+    return jsonify({"found": False, "code": code, "error": "Product not in database—enter name and kcal."})
+
+
 @app.route("/api/vision/analyze", methods=["POST"])
 @login_required
 def api_vision_analyze():
@@ -278,7 +379,7 @@ def api_decode_barcode():
         return jsonify({"code": "", "error": "No photo uploaded."}), 400
 
     if not os.getenv("OPENAI_API_KEY", "").strip():
-        return jsonify({"code": "", "error": "Browser lacks BarcodeDetector and OPENAI_API_KEY is not set."}), 400
+        return jsonify({"code": "", "error": "Browser could not read barcode and OPENAI_API_KEY is not set."}), 400
 
     b64 = base64.b64encode(upload.read()).decode("utf-8")
     client = OpenAI()
@@ -358,20 +459,34 @@ def log_custom():
 @login_required
 def log_snack():
     code_or_name = (request.form.get("snack_query") or "").strip()
+    product_name = (request.form.get("product_name") or "").strip()
     meal_slot = (request.form.get("meal_slot") or "Snacks").strip()
+    micro_swap = (request.form.get("micro_swap") or "").strip()
+    swap_options_json = (request.form.get("swap_options_json") or "[]").strip() or "[]"
     try:
         servings = max(0.5, float(request.form.get("servings", 1.0)))
     except ValueError:
         servings = 1.0
 
-    if code_or_name in SNACKS:
+    if code_or_name in SNACKS and not product_name:
         label, base_cal, protein = SNACKS[code_or_name]
     else:
         try:
             base_cal = max(0, int(request.form.get("fallback_cal", 160)))
         except ValueError:
             base_cal = 160
-        label, protein = (code_or_name or "Snack"), 2.0
+        try:
+            protein = max(0.0, float(request.form.get("protein_g", 2.0)))
+        except ValueError:
+            protein = 2.0
+        label = product_name or code_or_name or "Snack"
+
+    opts = _parse_swap_options(swap_options_json)
+    if not opts:
+        opts = _default_snack_swaps(label, base_cal, protein)
+        swap_options_json = json.dumps(opts)
+
+    saved_next = max((int(o.get("saved_calories") or 0) for o in opts), default=60)
 
     entry = LoggedEntry(
         entry_id=str(uuid4()),
@@ -380,8 +495,9 @@ def log_snack():
         name=f"{label} ({servings:g}x)",
         calories=round(base_cal * servings),
         protein_g=round(protein * servings, 1),
-        micro_swap="Pair with a protein side or pre-portion before sitting down.",
-        saved_calories_next_time=60,
+        micro_swap=micro_swap or "Pair with a protein side or pre-portion before sitting down.",
+        swap_options_json=swap_options_json,
+        saved_calories_next_time=saved_next,
         locked_at_log=True,
     )
     add_meal_entry(current_user.user_id, entry)
