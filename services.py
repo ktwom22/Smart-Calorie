@@ -3,13 +3,17 @@ from __future__ import annotations
 import base64
 import json
 import os
+import time
 from typing import Any
 
 import requests
 from openai import OpenAI
 from pydantic import BaseModel, Field
 
-from models import UserProfile, get_cached_food_search, set_cached_food_search
+from models import UserProfile
+
+CACHE_TTL_SECONDS = 60 * 60 * 24
+_FOOD_SEARCH_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
 
 class IngredientItem(BaseModel):
@@ -65,6 +69,24 @@ class WeeklyRecap(BaseModel):
     wins: list[str]
     watchouts: list[str]
     next_week_focus: str
+
+
+def _get_cached_food_search(cache_key: str) -> list[dict[str, Any]] | None:
+    entry = _FOOD_SEARCH_CACHE.get(cache_key)
+    if not entry:
+        return None
+    expires_at, items = entry
+    if time.monotonic() > expires_at:
+        _FOOD_SEARCH_CACHE.pop(cache_key, None)
+        return None
+    return items
+
+
+def _set_cached_food_search(cache_key: str, items: list[dict[str, Any]]) -> None:
+    if len(_FOOD_SEARCH_CACHE) > 512:
+        oldest_key = next(iter(_FOOD_SEARCH_CACHE))
+        _FOOD_SEARCH_CACHE.pop(oldest_key, None)
+    _FOOD_SEARCH_CACHE[cache_key] = (time.monotonic() + CACHE_TTL_SECONDS, items)
 
 
 def _client() -> OpenAI:
@@ -239,7 +261,7 @@ def search_food_catalog(query: str, limit: int = 8) -> list[dict[str, Any]]:
         return []
 
     cache_key = f"v2:{limit}:{cleaned}"
-    cached = get_cached_food_search(cache_key)
+    cached = _get_cached_food_search(cache_key)
     if cached is not None:
         return cached[:limit]
 
@@ -342,7 +364,7 @@ def search_food_catalog(query: str, limit: int = 8) -> list[dict[str, Any]]:
         combined = [item.model_dump() for item in parsed.items[:limit]]
 
     if combined:
-        set_cached_food_search(cache_key, combined)
+        _set_cached_food_search(cache_key, combined)
     return combined[:limit]
 
 
