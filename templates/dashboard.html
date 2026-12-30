@@ -372,7 +372,7 @@
       </form>
     </div>
 
-    <!-- 2. Photo Scan -->
+    <!-- 2. Photo Scan (Frictionless Viewfinder Card + Inline Fix Results) -->
     <div id="tab-vision" class="mt-4 hidden space-y-3 rounded-2xl border border-line bg-card p-4">
       <div class="grid grid-cols-2 gap-2">
         <select id="vision-mode" class="rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink">
@@ -386,65 +386,111 @@
       <input id="vision-photo-camera" type="file" accept="image/*" capture="environment" class="sr-only" onchange="onVisionFilePicked(this)">
       <input id="vision-photo-library" type="file" accept="image/*" class="sr-only" onchange="onVisionFilePicked(this)">
 
-      <div class="grid grid-cols-3 gap-2">
+      <div class="grid grid-cols-2 gap-2">
         <button type="button" onclick="document.getElementById('vision-photo-camera').click()"
-                class="rounded-xl border border-rust bg-paper px-3 py-2.5 text-xs font-extrabold uppercase tracking-wider text-rust hover:bg-rust hover:text-paper">
+                class="rounded-xl bg-rust px-3 py-3 text-xs font-extrabold uppercase tracking-wider text-paper hover:bg-rustDark">
           Snap photo
         </button>
         <button type="button" onclick="document.getElementById('vision-photo-library').click()"
-                class="rounded-xl border border-line bg-paper px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-ink hover:border-rust">
+                class="rounded-xl border border-line bg-paper px-3 py-3 text-xs font-bold uppercase tracking-wider text-ink hover:border-rust">
           Library
         </button>
-        <button type="button" onclick="analyzePhotoDraft()"
-                class="rounded-xl bg-rust px-3 py-2.5 text-xs font-extrabold uppercase tracking-wider text-paper hover:bg-rustDark">
-          Scan
-        </button>
       </div>
-      <div id="vision-file-label" class="text-[11px] text-muted">No photo selected.</div>
-      <div id="vision-status" class="text-xs text-muted">Snap or choose a meal photo to detect editable ingredients.</div>
+
+      <!-- Optimistic Photo Card (shows immediately on pick or while analyzing) -->
+      <div id="vision-analyzing-card" class="hidden overflow-hidden rounded-2xl border border-line bg-paper">
+        <div class="flex items-center gap-3 p-3">
+          <img id="vision-preview-img" alt="Meal preview" class="h-16 w-16 shrink-0 rounded-xl object-cover bg-card">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center justify-between gap-2">
+              <span id="vision-analyzing-title" class="truncate text-sm font-bold text-ink">Analyzing food…</span>
+              <span id="vision-file-label" class="shrink-0 text-[10px] text-muted"></span>
+            </div>
+            <div id="vision-status" class="mt-0.5 text-xs text-muted">Breaking down ingredients &amp; swaps…</div>
+            <div id="vision-progress-bar" class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-card">
+              <div class="h-full w-2/3 animate-pulse rounded-full bg-rust"></div>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <div id="vision-builder" class="hidden space-y-3 border-t border-line pt-3">
-        <div id="vision-candidates" class="flex flex-wrap gap-1.5"></div>
-        <input id="vision-title" class="w-full rounded-xl border border-line bg-paper px-3 py-2 text-sm font-semibold text-ink" placeholder="Meal title">
-        <div id="vision-ingredients" class="space-y-2"></div>
+        <!-- Title + Stepper (- 1 +) + Fix Results toggle -->
+        <div class="flex items-center gap-2">
+          <input id="vision-title" class="min-w-0 flex-1 rounded-xl border border-line bg-paper px-3 py-2 text-sm font-semibold text-ink" placeholder="Meal title">
+          <div class="flex shrink-0 items-center rounded-xl border border-line bg-paper">
+            <button type="button" onclick="stepVisionMealQty(-0.5)" class="px-2.5 py-2 text-sm font-bold text-muted hover:text-ink">−</button>
+            <span id="vision-meal-qty" class="min-w-[2.2rem] text-center text-xs font-extrabold text-ink tabular-nums">1×</span>
+            <button type="button" onclick="stepVisionMealQty(0.5)" class="px-2.5 py-2 text-sm font-bold text-muted hover:text-ink">+</button>
+          </div>
+        </div>
 
-        <div class="flex gap-2">
-          <input id="vision-quick-name" type="text" placeholder="Quick add (e.g. cheese, salsa)"
-                 class="flex-1 rounded-lg border border-line bg-paper px-2.5 py-1.5 text-xs text-ink">
-          <input id="vision-quick-kcal" type="number" min="0" placeholder="kcal"
-                 class="w-20 rounded-lg border border-line bg-paper px-2 py-1.5 text-xs text-ink">
-          <button type="button" onclick="addQuickVisionIngredient()"
-                  class="rounded-lg bg-rust px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-paper hover:bg-rustDark">
-            + Add
+        <!-- 4 compact macro tiles -->
+        <div class="grid grid-cols-4 gap-1.5 text-center">
+          <div class="rounded-xl border border-line bg-paper px-2 py-2">
+            <div class="text-[10px] uppercase tracking-wider text-muted">Calories</div>
+            <div id="vision-total" class="mt-0.5 font-display text-base font-extrabold text-olive tabular-nums">0</div>
+          </div>
+          <div class="rounded-xl border border-line bg-paper px-2 py-2">
+            <div class="text-[10px] uppercase tracking-wider text-muted">Carbs</div>
+            <div id="vision-carbs" class="mt-0.5 text-sm font-bold text-ink tabular-nums">0g</div>
+          </div>
+          <div class="rounded-xl border border-line bg-paper px-2 py-2">
+            <div class="text-[10px] uppercase tracking-wider text-muted">Protein</div>
+            <div id="vision-protein" class="mt-0.5 text-sm font-bold text-ink tabular-nums">0g</div>
+          </div>
+          <div class="rounded-xl border border-line bg-paper px-2 py-2">
+            <div class="text-[10px] uppercase tracking-wider text-muted">Fat</div>
+            <div id="vision-fat" class="mt-0.5 text-sm font-bold text-ink tabular-nums">0g</div>
+          </div>
+        </div>
+
+        <div id="vision-candidates" class="flex flex-wrap gap-1.5"></div>
+        <div id="vision-swap-options" class="space-y-1.5"></div>
+        <p id="vision-swap" class="text-xs text-muted"></p>
+
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" onclick="toggleVisionFixDrawer()"
+                  class="rounded-xl border border-line bg-paper py-2.5 text-xs font-bold uppercase tracking-wider text-ink hover:border-rust">
+            Fix Results
+          </button>
+          <button type="button" onclick="lockVisionMeal()"
+                  class="rounded-xl bg-rust py-2.5 text-xs font-extrabold uppercase tracking-widest text-paper hover:bg-rustDark">
+            Lock Meal
           </button>
         </div>
 
-        <div class="rounded-xl border border-line bg-paper p-3">
-          <div class="text-[11px] font-bold uppercase tracking-widest text-muted">Search or Estimate Ingredient</div>
-          <div class="mt-1.5 flex gap-2">
-            <input id="ing-search" type="text" autocomplete="off"
-                   oninput="runPredictiveSearch(this.value, 'ing-results', 'ing-search-status', addIngredientFromCatalog)"
-                   placeholder="Type 3+ chars to search..."
-                   class="w-full rounded-lg border border-line bg-card px-3 py-2 text-sm text-ink">
-            <button type="button" onclick="estimateTypedIngredient()"
-                    class="shrink-0 rounded-lg border border-line bg-card px-3 py-2 text-xs font-bold uppercase tracking-wider text-ink hover:border-rust">
-              Estimate
+        <!-- Collapsible Fix Results Drawer -->
+        <div id="vision-fix-drawer" class="hidden space-y-2.5 rounded-2xl border border-line bg-paper p-3">
+          <div id="vision-ingredients" class="space-y-2"></div>
+
+          <div class="flex gap-2">
+            <input id="vision-quick-name" type="text" placeholder="Quick add (e.g. cheese, salsa)"
+                   class="flex-1 rounded-lg border border-line bg-card px-2.5 py-1.5 text-xs text-ink">
+            <input id="vision-quick-kcal" type="number" min="0" placeholder="kcal"
+                   class="w-20 rounded-lg border border-line bg-card px-2 py-1.5 text-xs text-ink">
+            <button type="button" onclick="addQuickVisionIngredient()"
+                    class="rounded-lg bg-rust px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-paper hover:bg-rustDark">
+              + Add
             </button>
           </div>
-          <div id="ing-search-status" class="mt-1 text-xs text-muted"></div>
-          <div id="ing-results" class="mt-1.5 divide-y divide-line rounded-lg border border-line bg-card"></div>
-        </div>
 
-        <div id="vision-swap-options" class="space-y-1.5"></div>
-
-        <div class="flex items-center justify-between rounded-xl border border-line bg-paper px-3.5 py-2.5 text-sm">
-          <span id="vision-macros" class="text-xs text-muted tabular-nums">0g P · 0g C · 0g F</span>
-          <span id="vision-total" class="font-display text-xl font-extrabold text-olive tabular-nums">0 kcal</span>
+          <div class="rounded-xl border border-line bg-card p-2.5">
+            <div class="text-[10px] font-bold uppercase tracking-widest text-muted">Search or Estimate Ingredient</div>
+            <div class="mt-1.5 flex gap-2">
+              <input id="ing-search" type="text" autocomplete="off"
+                     oninput="runPredictiveSearch(this.value, 'ing-results', 'ing-search-status', addIngredientFromCatalog)"
+                     placeholder="Type 3+ chars to search..."
+                     class="w-full rounded-lg border border-line bg-paper px-3 py-1.5 text-xs text-ink">
+              <button type="button" onclick="estimateTypedIngredient()"
+                      class="shrink-0 rounded-lg border border-line bg-paper px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-ink hover:border-rust">
+                Estimate
+              </button>
+            </div>
+            <div id="ing-search-status" class="mt-1 text-[11px] text-muted"></div>
+            <div id="ing-results" class="mt-1.5 divide-y divide-line rounded-lg border border-line bg-paper"></div>
+          </div>
         </div>
-        <p id="vision-swap" class="text-xs text-muted"></p>
-        <button type="button" onclick="lockVisionMeal()" class="w-full rounded-xl bg-rust py-2.5 text-xs font-extrabold uppercase tracking-widest text-paper hover:bg-rustDark">
-          Lock Meal &amp; Ingredients
-        </button>
       </div>
     </div>
 
@@ -546,7 +592,7 @@ let compositeMealName = "";
 let compositeItems = [];
 let builderSeq = 0;
 let currentSlot = "Breakfast";
-let visionDraft = { title: "", ingredients: [], micro_swap: "", saved: 0, swap_options: [], applied_labels: [] };
+let visionDraft = { title: "", mealQty: 1, ingredients: [], micro_swap: "", saved: 0, swap_options: [], applied_labels: [] };
 
 const COMPOSITE_KEYWORDS = [
   "burrito", "bowl", "taco", "quesadilla", "sandwich", "sub", "wrap", "salad", "omelet", "omelette", "poke", "nachos"
@@ -972,7 +1018,10 @@ function onVisionFilePicked(input) {
   const file = input.files && input.files[0];
   if (!file) return;
   selectedVisionFile = file;
-  document.getElementById("vision-file-label").textContent = `Selected: ${file.name}`;
+  document.getElementById("vision-file-label").textContent = file.name;
+  const img = document.getElementById("vision-preview-img");
+  img.src = URL.createObjectURL(file);
+  document.getElementById("vision-analyzing-card").classList.remove("hidden");
   analyzePhotoDraft();
 }
 
@@ -981,11 +1030,21 @@ async function analyzePhotoDraft() {
   const libFile = document.getElementById("vision-photo-library").files?.[0];
   const file = camFile || libFile || selectedVisionFile;
   const status = document.getElementById("vision-status");
+  const titleEl = document.getElementById("vision-analyzing-title");
+  const bar = document.getElementById("vision-progress-bar");
+  const card = document.getElementById("vision-analyzing-card");
+
   if (!file) {
+    card.classList.remove("hidden");
     status.textContent = "Tap Snap photo or Library first.";
     return;
   }
-  status.textContent = "Breaking down photo into ingredients & swap options...";
+
+  card.classList.remove("hidden");
+  bar.classList.remove("hidden");
+  titleEl.textContent = "Analyzing food…";
+  status.textContent = "Detecting ingredients & swap options…";
+
   const fd = new FormData();
   fd.append("photo", file);
   fd.append("mode", document.getElementById("vision-mode").value);
@@ -994,6 +1053,8 @@ async function analyzePhotoDraft() {
   const res = await fetch("/api/vision/analyze", { method: "POST", body: fd });
   const data = await res.json();
   if (!res.ok) {
+    bar.classList.add("hidden");
+    titleEl.textContent = "Scan needs attention";
     status.textContent = data.error || "Vision analysis failed.";
     return;
   }
@@ -1001,6 +1062,7 @@ async function analyzePhotoDraft() {
   const opts = data.swap_options || [];
   visionDraft = {
     title: data.title || "Meal",
+    mealQty: 1,
     ingredients: (data.ingredients || []).map((i) => ({ ...i, qty: i.qty || 1 })),
     micro_swap: data.micro_swap || "",
     saved: opts.length ? Math.max(...opts.map((o) => o.saved_calories || 0)) : (data.estimated_savings_next_time || 0),
@@ -1008,7 +1070,12 @@ async function analyzePhotoDraft() {
     applied_labels: [],
   };
 
+  bar.classList.add("hidden");
+  titleEl.textContent = visionDraft.title;
+  status.textContent = "Ready — tap Lock Meal or Fix Results.";
+
   document.getElementById("vision-title").value = visionDraft.title;
+  document.getElementById("vision-meal-qty").textContent = "1×";
   document.getElementById("vision-swap").textContent = visionDraft.micro_swap ? `Next time: ${visionDraft.micro_swap}` : "";
 
   const candBox = document.getElementById("vision-candidates");
@@ -1023,9 +1090,18 @@ async function analyzePhotoDraft() {
   });
 
   renderVisionSwapButtons();
-  status.textContent = "Tap a swap to apply it now, or adjust ingredients before locking.";
   document.getElementById("vision-builder").classList.remove("hidden");
   renderVisionIngredients();
+}
+
+function stepVisionMealQty(delta) {
+  visionDraft.mealQty = Math.max(0.5, Number((visionDraft.mealQty + delta).toFixed(1)));
+  document.getElementById("vision-meal-qty").textContent = `${visionDraft.mealQty}×`;
+  renderVisionIngredients();
+}
+
+function toggleVisionFixDrawer() {
+  document.getElementById("vision-fix-drawer").classList.toggle("hidden");
 }
 
 function renderVisionSwapButtons() {
@@ -1133,14 +1209,14 @@ function renderVisionIngredients() {
     f += ing.fat_g * ing.qty;
 
     const row = document.createElement("div");
-    row.className = "flex items-center justify-between gap-2 rounded-xl border border-line bg-paper px-3 py-2 text-xs";
+    row.className = "flex items-center justify-between gap-2 rounded-xl border border-line bg-card px-3 py-2 text-xs";
     row.innerHTML = `
       <div class="min-w-0 flex-1">
         <div class="truncate font-bold text-ink">${ing.name}</div>
         <div class="text-muted tabular-nums">${ing.serving} · ${lineKcal} kcal</div>
       </div>
       <input type="number" step="0.5" value="${ing.qty}"
-             class="w-16 rounded-lg border border-line bg-card px-2 py-1 text-center text-ink"
+             class="w-16 rounded-lg border border-line bg-paper px-2 py-1 text-center text-ink"
              onchange="visionDraft.ingredients[${idx}].qty = parseFloat(this.value || '0'); renderVisionIngredients();">
       <button type="button" class="font-bold text-red-400"
               onclick="visionDraft.ingredients.splice(${idx}, 1); renderVisionIngredients();">×</button>
@@ -1148,27 +1224,40 @@ function renderVisionIngredients() {
     list.appendChild(row);
   });
 
-  kcal = Math.max(0, kcal);
-  p = Math.max(0, p);
-  document.getElementById("vision-macros").textContent = `${p.toFixed(1)}g P · ${c.toFixed(0)}g C · ${f.toFixed(0)}g F`;
-  document.getElementById("vision-total").textContent = `${kcal} kcal`;
+  const mult = visionDraft.mealQty || 1;
+  kcal = Math.max(0, Math.round(kcal * mult));
+  p = Math.max(0, p * mult);
+  c = Math.max(0, c * mult);
+  f = Math.max(0, f * mult);
+
+  document.getElementById("vision-total").textContent = `${kcal}`;
+  document.getElementById("vision-carbs").textContent = `${c.toFixed(0)}g`;
+  document.getElementById("vision-protein").textContent = `${p.toFixed(1)}g`;
+  document.getElementById("vision-fat").textContent = `${f.toFixed(0)}g`;
 }
 
 async function lockVisionMeal() {
-  const firstQty = visionDraft.ingredients.length === 1 ? (visionDraft.ingredients[0].qty || 1) : 1;
+  const mult = visionDraft.mealQty || 1;
+  const scaledIngredients = visionDraft.ingredients.map((ing) => ({
+    ...ing,
+    qty: Number((ing.qty * mult).toFixed(2)),
+  }));
+  const baseTitle = document.getElementById("vision-title").value || visionDraft.title;
+  const finalTitle = mult === 1 ? baseTitle : `${baseTitle} (${mult}×)`;
+
   const res = await fetch("/log/custom", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      title: document.getElementById("vision-title").value || visionDraft.title,
+      title: finalTitle,
       venue_name: document.getElementById("venue_name").value,
       mode: document.getElementById("vision-mode").value,
       meal_slot: currentSlot,
-      qty: firstQty,
+      qty: 1,
       micro_swap: visionDraft.micro_swap,
       swap_options: visionDraft.swap_options,
       saved_calories_next_time: visionDraft.saved,
-      ingredients: visionDraft.ingredients,
+      ingredients: scaledIngredients,
     }),
   });
   const data = await res.json();
