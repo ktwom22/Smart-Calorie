@@ -295,18 +295,18 @@
       </div>
     </div>
 
-    <!-- 3. Barcode camera + image decoder strip -->
+    <!-- 3. Live Barcode Camera (html5-qrcode) + Photo / AI Decoder Fallback -->
     <form id="tab-snack" method="post" action="{{ url_for('log_snack') }}" class="mt-4 hidden space-y-3 rounded-2xl border border-line bg-card p-4">
       <input id="snack-slot" type="hidden" name="meal_slot" value="Snacks">
       <div class="flex items-center justify-between gap-2">
-        <span class="text-[11px] font-bold uppercase tracking-widest text-muted">Camera Barcode Scan</span>
+        <span class="text-[11px] font-bold uppercase tracking-widest text-muted">Live Barcode Scan</span>
         <div class="flex gap-1.5">
           <button type="button" onclick="startBarcodeCamera()" class="rounded-lg border border-rust bg-paper px-3 py-1 text-xs font-bold text-rust">Start camera</button>
           <button type="button" onclick="stopBarcodeCamera()" class="rounded-lg border border-line bg-card px-3 py-1 text-xs font-medium text-muted">Stop</button>
         </div>
       </div>
       <div class="overflow-hidden rounded-2xl border border-line bg-black">
-        <video id="barcode-video" class="hidden max-h-56 w-full object-cover" playsinline muted></video>
+        <div id="barcode-reader" class="hidden w-full"></div>
         <div id="barcode-status" class="bg-paper px-3 py-2.5 text-xs text-muted">Point at a UPC/EAN barcode, or snap a close-up photo below.</div>
       </div>
       <label class="block rounded-xl border border-dashed border-line bg-paper px-3 py-2.5 text-xs text-muted">
@@ -344,9 +344,10 @@
   </div>
 </div>
 
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script>
-let barcodeStream = null;
-let barcodeTimer = null;
+let html5QrScanner = null;
+let barcodeBusy = false;
 let searchTimer = null;
 let manualBase = null;
 let currentSlot = "Breakfast";
@@ -593,50 +594,95 @@ async function lockVisionMeal() {
   if (res.ok && data.redirect) window.location.href = data.redirect;
 }
 
-function createBarcodeDetector() {
-  if (!("BarcodeDetector" in window)) return null;
-  return new BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128"] });
+function getSupportedBarcodeFormats() {
+  if (typeof Html5QrcodeSupportedFormats === "undefined") return undefined;
+  return [
+    Html5QrcodeSupportedFormats.UPC_A,
+    Html5QrcodeSupportedFormats.UPC_E,
+    Html5QrcodeSupportedFormats.EAN_13,
+    Html5QrcodeSupportedFormats.EAN_8,
+    Html5QrcodeSupportedFormats.CODE_128,
+  ];
 }
+
 async function startBarcodeCamera() {
   const status = document.getElementById("barcode-status");
-  const video = document.getElementById("barcode-video");
-  const detector = createBarcodeDetector();
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    status.textContent = "Camera API unavailable—use the photo fallback below.";
+  const readerEl = document.getElementById("barcode-reader");
+
+  if (typeof Html5Qrcode === "undefined") {
+    status.textContent = "Scanner library failed to load—use the photo fallback below.";
     return;
   }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    status.textContent = "Camera API unavailable—use HTTPS or the photo fallback below.";
+    return;
+  }
+
   try {
-    stopBarcodeCamera();
-    barcodeStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
-    video.srcObject = barcodeStream;
-    video.classList.remove("hidden");
-    await video.play();
-    status.textContent = detector ? "Scanning live feed..." : "Camera open—use the photo fallback below.";
-    if (!detector) return;
-    barcodeTimer = setInterval(async () => {
-      if (video.readyState < 2) return;
-      try {
-        const codes = await detector.detect(video);
-        if (codes && codes.length) applyScannedCode(codes[0].rawValue);
-      } catch (_) {}
-    }, 350);
-  } catch (_) {
-    status.textContent = "Camera blocked—use the photo fallback below.";
+    await stopBarcodeCamera();
+    barcodeBusy = false;
+    readerEl.classList.remove("hidden");
+    status.textContent = "Starting rear camera...";
+
+    html5QrScanner = new Html5Qrcode("barcode-reader", {
+      formatsToSupport: getSupportedBarcodeFormats(),
+      verbose: false,
+    });
+
+    await html5QrScanner.start(
+      { facingMode: "environment" },
+      {
+        fps: 12,
+        qrbox: { width: 280, height: 130 },
+        aspectRatio: 1.5,
+      },
+      (decodedText) => {
+        if (barcodeBusy) return;
+        const digits = String(decodedText || "").replace(/\D+/g, "");
+        if (digits.length >= 6) {
+          barcodeBusy = true;
+          applyScannedCode(digits);
+        }
+      },
+      () => {}
+    );
+
+    status.textContent = "Scanning live feed (UPC / EAN / Code-128)...";
+  } catch (err) {
+    readerEl.classList.add("hidden");
+    status.textContent = `Camera blocked or unavailable (${err?.message || "check permissions"})—use the photo fallback below.`;
   }
 }
+
 async function scanBarcodeFile(input) {
   const file = input.files && input.files[0];
   if (!file) return;
   const status = document.getElementById("barcode-status");
-  const detector = createBarcodeDetector();
-  if (detector) {
+
+  if (typeof Html5Qrcode !== "undefined") {
+    let fileScanner = null;
     try {
-      const bitmap = await createImageBitmap(file);
-      const codes = await detector.detect(bitmap);
-      if (codes && codes.length) { applyScannedCode(codes[0].rawValue); return; }
-    } catch (_) {}
+      status.textContent = "Reading barcode from photo...";
+      fileScanner = new Html5Qrcode("barcode-reader", {
+        formatsToSupport: getSupportedBarcodeFormats(),
+        verbose: false,
+      });
+      const decoded = await fileScanner.scanFile(file, false);
+      const digits = String(decoded || "").replace(/\D+/g, "");
+      if (digits.length >= 6) {
+        applyScannedCode(digits);
+        return;
+      }
+    } catch (_) {
+      // Fall through to server-side OpenAI Vision decoder
+    } finally {
+      if (fileScanner) {
+        try { await fileScanner.clear(); } catch (_) {}
+      }
+    }
   }
-  status.textContent = "Decoding photo...";
+
+  status.textContent = "Decoding photo with AI...";
   const fd = new FormData();
   fd.append("photo", file);
   const res = await fetch("/api/decode-barcode", { method: "POST", body: fd });
@@ -644,17 +690,30 @@ async function scanBarcodeFile(input) {
   if (res.ok && data.code) applyScannedCode(data.code);
   else status.textContent = data.error || "No barcode detected.";
 }
+
 function applyScannedCode(code) {
   document.getElementById("snack_query").value = code;
   document.getElementById("barcode-status").textContent = `Scanned UPC: ${code}`;
   stopBarcodeCamera();
 }
-function stopBarcodeCamera() {
-  if (barcodeTimer) { clearInterval(barcodeTimer); barcodeTimer = null; }
-  if (barcodeStream) { barcodeStream.getTracks().forEach((t) => t.stop()); barcodeStream = null; }
-  const video = document.getElementById("barcode-video");
-  if (video) { video.srcObject = null; video.classList.add("hidden"); }
+
+async function stopBarcodeCamera() {
+  const readerEl = document.getElementById("barcode-reader");
+  if (html5QrScanner) {
+    try {
+      if (html5QrScanner.isScanning) {
+        await html5QrScanner.stop();
+      }
+      await html5QrScanner.clear();
+    } catch (_) {}
+    html5QrScanner = null;
+  }
+  if (readerEl) {
+    readerEl.innerHTML = "";
+    readerEl.classList.add("hidden");
+  }
 }
+
 async function detectVenue() {
   const box = document.getElementById("venue-list");
   if (!navigator.geolocation) return;
