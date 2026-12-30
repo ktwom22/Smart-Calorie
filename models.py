@@ -28,6 +28,10 @@ class AuthUser(UserMixin):
     email: str
     password_hash: str = ""
 
+    @property
+    def id(self) -> int:
+        return self.user_id
+
     def get_id(self) -> str:
         return str(self.user_id)
 
@@ -91,26 +95,14 @@ class _DbCursorWrapper:
         self._cur = cursor
         self._use_pg = use_pg
 
-    def _adapt_sql(self, sql: str) -> str:
-        if not self._use_pg:
-            return sql
-        adapted = sql.replace("?", "%s")
-        adapted = adapted.replace("INSERT OR IGNORE INTO", "INSERT INTO")
-        return adapted
-
     def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> "_DbCursorWrapper":
-        query = self._adapt_sql(sql)
-        if self._use_pg and "INSERT INTO " in query and "ON CONFLICT" not in query and "RETURNING" not in query:
-            if "INSERT INTO users" in query:
-                query = query.rstrip().rstrip(";") + " ON CONFLICT (email) DO NOTHING"
+        query = sql.replace("?", "%s") if self._use_pg else sql
         self._cur.execute(query, params)
         return self
 
     def fetchone(self) -> dict[str, Any] | None:
         row = self._cur.fetchone()
-        if row is None:
-            return None
-        return dict(row)
+        return dict(row) if row is not None else None
 
     def fetchall(self) -> list[dict[str, Any]]:
         return [dict(r) for r in self._cur.fetchall()]
@@ -127,8 +119,7 @@ class _DbConnWrapper:
 
     def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> _DbCursorWrapper:
         cur = self._conn.cursor()
-        wrapper = _DbCursorWrapper(cur, self._use_pg)
-        return wrapper.execute(sql, params)
+        return _DbCursorWrapper(cur, self._use_pg).execute(sql, params)
 
     def commit(self) -> None:
         self._conn.commit()
@@ -172,7 +163,7 @@ def init_db() -> None:
                     user_id SERIAL PRIMARY KEY,
                     email TEXT UNIQUE NOT NULL,
                     password_hash TEXT NOT NULL,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    created_at TEXT NOT NULL
                 )
                 """
             )
@@ -245,7 +236,7 @@ def init_db() -> None:
                 CREATE TABLE IF NOT EXISTS food_search_cache (
                     cache_key TEXT PRIMARY KEY,
                     payload_json TEXT NOT NULL,
-                    expires_at TIMESTAMPTZ NOT NULL
+                    expires_at TEXT NOT NULL
                 )
                 """
             )
@@ -373,8 +364,16 @@ def create_user(email: str, password_hash: str) -> int:
             if row:
                 user_id = int(row["user_id"])
             else:
-                existing = get_user_by_email(norm)
+                existing = db.execute(
+                    "SELECT user_id FROM users WHERE LOWER(email) = LOWER(?)",
+                    (norm,),
+                ).fetchone()
                 user_id = int(existing["user_id"]) if existing else 0
+            if user_id:
+                db.execute(
+                    "INSERT INTO user_profiles (user_id) VALUES (?) ON CONFLICT (user_id) DO NOTHING",
+                    (user_id,),
+                )
         else:
             cur = db.execute(
                 "INSERT OR IGNORE INTO users (email, password_hash, created_at) VALUES (?, ?, ?)",
@@ -382,16 +381,12 @@ def create_user(email: str, password_hash: str) -> int:
             )
             user_id = int(cur.lastrowid or 0)
             if not user_id:
-                existing = get_user_by_email(norm)
+                existing = db.execute(
+                    "SELECT user_id FROM users WHERE LOWER(email) = LOWER(?)",
+                    (norm,),
+                ).fetchone()
                 user_id = int(existing["user_id"]) if existing else 0
-
-        if user_id:
-            if is_postgres():
-                db.execute(
-                    "INSERT INTO user_profiles (user_id) VALUES (?) ON CONFLICT (user_id) DO NOTHING",
-                    (user_id,),
-                )
-            else:
+            if user_id:
                 db.execute(
                     "INSERT OR IGNORE INTO user_profiles (user_id) VALUES (?)",
                     (user_id,),
@@ -431,7 +426,6 @@ def load_profile(user_id: int) -> UserProfile:
 
 def save_profile(user_id: int, profile: UserProfile) -> None:
     dislikes_json = json.dumps(profile.dislikes or [])
-    onboarding_val = True if is_postgres() else int(bool(profile.onboarding_complete))
     with get_db() as db:
         if is_postgres():
             db.execute(
@@ -469,7 +463,7 @@ def save_profile(user_id: int, profile: UserProfile) -> None:
                     str(profile.budget_style),
                     dislikes_json,
                     str(profile.guardrail_notes or ""),
-                    onboarding_val,
+                    bool(profile.onboarding_complete),
                 ),
             )
         else:
@@ -502,7 +496,7 @@ def save_profile(user_id: int, profile: UserProfile) -> None:
 
 def add_meal_entry(user_id: int, entry: LoggedEntry) -> None:
     logged_at = entry.logged_at or entry.created_at or _now_iso()
-    locked_val = True if is_postgres() else int(bool(entry.locked_at_log))
+    locked_val = bool(entry.locked_at_log) if is_postgres() else int(bool(entry.locked_at_log))
     with get_db() as db:
         db.execute(
             """
