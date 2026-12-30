@@ -67,6 +67,14 @@ DEFAULT_BURRITO_COMPONENTS = [
     {"name": "Sour cream / crema", "serving": "1 tbsp", "calories": 30, "protein_g": 0.3, "carbs_g": 0.7, "fat_g": 2.8, "default_selected": False},
 ]
 
+DEFAULT_PARM_COMPONENTS = [
+    {"name": "Breaded chicken cutlet", "serving": "1 piece", "calories": 320, "protein_g": 28.0, "carbs_g": 18.0, "fat_g": 14.0, "default_selected": True},
+    {"name": "Marinara sauce", "serving": "1/2 cup", "calories": 70, "protein_g": 2.0, "carbs_g": 10.0, "fat_g": 2.5, "default_selected": True},
+    {"name": "Melted mozzarella", "serving": "1/3 cup", "calories": 110, "protein_g": 8.0, "carbs_g": 1.0, "fat_g": 8.0, "default_selected": True},
+    {"name": "Parmesan finish", "serving": "1 tbsp", "calories": 25, "protein_g": 2.0, "carbs_g": 0.0, "fat_g": 1.5, "default_selected": False},
+    {"name": "Pasta side", "serving": "1/2 cup cooked", "calories": 110, "protein_g": 4.0, "carbs_g": 21.0, "fat_g": 1.0, "default_selected": False},
+]
+
 init_db()
 
 
@@ -335,7 +343,7 @@ def api_foods_search():
     if len(q) < 2:
         return jsonify({"items": []})
     try:
-        items = search_food_catalog(q, limit=8)
+        items = search_food_catalog(q, limit=6)
         return jsonify({"items": items})
     except Exception as exc:
         app.logger.error("AI food search failed: %s", exc)
@@ -355,8 +363,14 @@ def api_foods_components():
     if cached is not None:
         return jsonify({"components": cached})
 
+    fallback = (
+        DEFAULT_PARM_COMPONENTS
+        if ("parm" in cache_key or "parmesan" in cache_key)
+        else DEFAULT_BURRITO_COMPONENTS
+    )
+
     if not os.getenv("OPENAI_API_KEY", "").strip():
-        return jsonify({"components": DEFAULT_BURRITO_COMPONENTS})
+        return jsonify({"components": fallback})
 
     try:
         client = OpenAI()
@@ -367,7 +381,7 @@ def api_foods_components():
                 {
                     "role": "system",
                     "content": (
-                        "Given a composite food or meal (like a breakfast burrito, bowl, sandwich, or taco), "
+                        "Given a composite food or meal (like a breakfast burrito, chicken parm, bowl, sandwich, or taco), "
                         "return 6-8 concise selectable components/add-ons with realistic serving sizes, "
                         "calories, and macros. Mark the 2-3 base items with default_selected=true."
                     ),
@@ -414,12 +428,12 @@ def api_foods_components():
                 }
             },
         )
-        components = (json.loads(response.output_text) or {}).get("components") or DEFAULT_BURRITO_COMPONENTS
+        components = (json.loads(response.output_text) or {}).get("components") or fallback
         _cache_set(_COMPONENT_CACHE, cache_key, components)
         return jsonify({"components": components})
     except Exception as exc:
         app.logger.warning("Component lookup failed for %s: %s", name, exc)
-        return jsonify({"components": DEFAULT_BURRITO_COMPONENTS})
+        return jsonify({"components": fallback})
 
 
 @app.route("/api/foods/swaps", methods=["POST"])

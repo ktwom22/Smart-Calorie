@@ -39,6 +39,19 @@ GENERIC_DISTRIBUTORS = {
     "us foods",
 }
 
+NOISE_TOKENS = (
+    "candy",
+    "wafer",
+    "sausage",
+    "tart",
+    "frozen",
+    "cracker",
+    "cookie",
+    "pet",
+    "dog",
+    "cat",
+)
+
 ADD_ON_KEYWORDS = (
     "pair with",
     "greek yogurt",
@@ -162,6 +175,98 @@ class WeeklyRecap(BaseModel):
     next_week_focus: str
 
 
+COMMON_PLATES: list[dict[str, Any]] = [
+    {
+        "name": "Chicken Parmigiana (plate)",
+        "serving": "1 cutlet + marinara + mozzarella",
+        "calories": 540,
+        "protein_g": 42.0,
+        "carbs_g": 28.0,
+        "fat_g": 26.0,
+        "micro_swap": "Sauce & cheese on side or bake cutlet",
+        "saved_calories_next_time": 140,
+        "swap_options": [],
+    },
+    {
+        "name": "Breakfast Burrito",
+        "serving": "1 burrito (eggs, cheese, tortilla)",
+        "calories": 490,
+        "protein_g": 24.0,
+        "carbs_g": 38.0,
+        "fat_g": 25.0,
+        "micro_swap": "Swap to bowl or half tortilla",
+        "saved_calories_next_time": 120,
+        "swap_options": [],
+    },
+    {
+        "name": "Eggs, Bacon & Toast",
+        "serving": "2 eggs, 2 strips, 1 slice",
+        "calories": 340,
+        "protein_g": 21.0,
+        "carbs_g": 16.0,
+        "fat_g": 21.0,
+        "micro_swap": "Trim 1 strip bacon or use dry toast",
+        "saved_calories_next_time": 80,
+        "swap_options": [],
+    },
+    {
+        "name": "Grilled Chicken Bowl",
+        "serving": "1 bowl (chicken, rice, greens)",
+        "calories": 520,
+        "protein_g": 44.0,
+        "carbs_g": 48.0,
+        "fat_g": 14.0,
+        "micro_swap": "Light dressing or half rice",
+        "saved_calories_next_time": 110,
+        "swap_options": [],
+    },
+    {
+        "name": "Turkey Sandwich & Chips",
+        "serving": "1 sandwich + 1 oz chips",
+        "calories": 510,
+        "protein_g": 29.0,
+        "carbs_g": 54.0,
+        "fat_g": 19.0,
+        "micro_swap": "Swap chips for side salad or fruit",
+        "saved_calories_next_time": 120,
+        "swap_options": [],
+    },
+    {
+        "name": "Boneless Wings",
+        "serving": "6 pieces",
+        "calories": 450,
+        "protein_g": 31.0,
+        "carbs_g": 26.0,
+        "fat_g": 24.0,
+        "micro_swap": "Sauce on side or grilled tenders",
+        "saved_calories_next_time": 110,
+        "swap_options": [],
+    },
+    {
+        "name": "Classic Cheeseburger",
+        "serving": "1 burger",
+        "calories": 560,
+        "protein_g": 30.0,
+        "carbs_g": 40.0,
+        "fat_g": 30.0,
+        "micro_swap": "Single patty or skip mayo",
+        "saved_calories_next_time": 150,
+        "swap_options": [],
+    },
+    {
+        "name": "Street Tacos (3)",
+        "serving": "3 tacos",
+        "calories": 460,
+        "protein_g": 27.0,
+        "carbs_g": 42.0,
+        "fat_g": 19.0,
+        "micro_swap": "Extra lime/salsa, lighter crema",
+        "saved_calories_next_time": 90,
+        "swap_options": [],
+    },
+]
+
+
 def _get_cached_food_search(cache_key: str) -> list[dict[str, Any]] | None:
     entry = _FOOD_SEARCH_CACHE.get(cache_key)
     if not entry:
@@ -242,6 +347,22 @@ def _normalize_tokens(text: str) -> set[str]:
         for t in re.findall(r"[a-z0-9]+", (text or "").lower())
         if len(t) > 2 and t not in stop
     }
+
+
+def _match_common_plates(query: str) -> list[dict[str, Any]]:
+    q = " ".join((query or "").lower().split())
+    tokens = [t for t in q.split() if len(t) >= 3]
+    matches: list[dict[str, Any]] = []
+    for item in COMMON_PLATES:
+        hay = f"{item['name']} {item['serving']}".lower()
+        if q in hay or any(t in hay for t in tokens):
+            matches.append(dict(item))
+    return matches
+
+
+def _is_noisy_match(name: str, query_tokens: set[str]) -> bool:
+    low = (name or "").lower()
+    return any(tok in low and tok not in query_tokens for tok in NOISE_TOKENS)
 
 
 def detect_yesterday_chain_nudge(
@@ -409,10 +530,11 @@ def _search_openfoodfacts(query: str, limit: int) -> list[dict[str, Any]]:
             "fields": "product_name,brands,serving_size,nutriments",
         },
         headers={"User-Agent": "SwapBudget/1.0 (Railway)"},
-        timeout=5,
+        timeout=4,
     )
     resp.raise_for_status()
     products = (resp.json() or {}).get("products") or []
+    q_tokens = set(query.lower().split())
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
 
@@ -422,6 +544,8 @@ def _search_openfoodfacts(query: str, limit: int) -> list[dict[str, Any]]:
             continue
         brand = (p.get("brands") or "").split(",")[0].strip()
         name = _clean_food_name(raw_name, brand)
+        if _is_noisy_match(name, q_tokens):
+            continue
         key = name.lower()
         if key in seen:
             continue
@@ -471,16 +595,22 @@ def _search_usda(query: str, limit: int) -> list[dict[str, Any]]:
 
     resp = requests.get(
         "https://api.nal.usda.gov/fdc/v1/foods/search",
-        params={"api_key": api_key, "query": query, "pageSize": limit},
-        timeout=5,
+        params={
+            "api_key": api_key,
+            "query": query,
+            "pageSize": limit * 2,
+            "dataType": "Foundation,SR Legacy",
+        },
+        timeout=4,
     )
     resp.raise_for_status()
     foods = (resp.json() or {}).get("foods") or []
+    q_tokens = set(query.lower().split())
     items: list[dict[str, Any]] = []
 
     for f in foods:
         display_name = _clean_food_name(f.get("description") or "", f.get("brandOwner") or "")
-        if not display_name:
+        if not display_name or _is_noisy_match(display_name, q_tokens):
             continue
 
         kcal = 0.0
@@ -514,6 +644,8 @@ def _search_usda(query: str, limit: int) -> list[dict[str, Any]]:
                 "swap_options": [],
             }
         )
+        if len(items) >= limit:
+            break
 
     return items
 
@@ -528,22 +660,23 @@ def search_food_catalog(query: str, limit: int = 8) -> list[dict[str, Any]]:
     if cached is not None:
         return cached[:limit]
 
-    combined: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    combined: list[dict[str, Any]] = _match_common_plates(cleaned)[:limit]
+    seen: set[str] = {item["name"].lower() for item in combined}
 
-    for source_fn in (_search_usda, _search_openfoodfacts):
-        try:
-            for item in source_fn(cleaned, limit):
-                key = item["name"].lower()
-                if key not in seen:
-                    seen.add(key)
-                    combined.append(item)
-                    if len(combined) >= limit:
-                        break
-        except Exception:
-            continue
-        if len(combined) >= limit:
-            break
+    if len(combined) < 3:
+        for source_fn in (_search_usda, _search_openfoodfacts):
+            try:
+                for item in source_fn(cleaned, limit):
+                    key = item["name"].lower()
+                    if key not in seen:
+                        seen.add(key)
+                        combined.append(item)
+                        if len(combined) >= limit:
+                            break
+            except Exception:
+                continue
+            if len(combined) >= limit:
+                break
 
     if not combined and os.getenv("OPENAI_API_KEY", "").strip():
         client = _client()

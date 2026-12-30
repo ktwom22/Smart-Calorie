@@ -1,76 +1,68 @@
 from __future__ import annotations
 
-from typing import Optional
-from urllib.parse import urljoin, urlparse
-
 from flask import Blueprint, flash, redirect, render_template, request, url_for
-from flask_login import current_user, login_required, login_user, logout_user
+from flask_login import current_user, login_user, logout_user
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from models import create_user, get_user_by_email, load_profile
+from models import create_user, get_user_by_email, get_user_by_id
 
 auth_bp = Blueprint("auth", __name__)
 
 
-def _is_safe_next_url(target: Optional[str]) -> bool:
-    if not target:
-        return False
-    ref_url = urlparse(request.host_url)
-    test_url = urlparse(urljoin(request.host_url, target))
-    return test_url.scheme in ("http", "https") and ref_url.netloc == test_url.netloc
+def _user_field(user, key: str, default=None):
+    if user is None:
+        return default
+    if isinstance(user, dict):
+        return user.get(key, default)
+    return getattr(user, key, default)
 
 
 @auth_bp.route("/auth", methods=["GET", "POST"])
 def auth():
     if current_user.is_authenticated:
-        profile = load_profile(current_user.user_id)
-        if not profile.onboarding_complete:
-            return redirect(url_for("onboarding"))
         return redirect(url_for("dashboard"))
 
     if request.method == "POST":
-        action = (request.form.get("action") or "login").strip().lower()
+        mode = (request.form.get("mode") or "login").strip().lower()
         email = (request.form.get("email") or "").strip().lower()
         password = request.form.get("password") or ""
-        next_url = request.args.get("next") or request.form.get("next")
 
-        if not email or "@" not in email:
-            flash("Enter a valid email address.", "error")
-            return render_template("auth.html", next_url=next_url)
+        if not email or not password:
+            flash("Email and password are required.", "error")
+            return render_template("auth.html", mode=mode, email=email)
 
-        if len(password) < 8:
-            flash("Password must be at least 8 characters.", "error")
-            return render_template("auth.html", next_url=next_url)
-
-        if action == "register":
+        if mode == "register":
             if get_user_by_email(email):
                 flash("An account with that email already exists.", "error")
-                return render_template("auth.html", next_url=next_url)
+                return render_template("auth.html", mode="register", email=email)
 
-            user = create_user(email, generate_password_hash(password))
-            login_user(user)
-            flash("Account created. Complete your calibration questionnaire next.", "ok")
+            user_id = create_user(email, generate_password_hash(password))
+            user_obj = get_user_by_id(user_id)
+            if user_obj is not None:
+                login_user(user_obj)
+            flash("Account created.", "ok")
             return redirect(url_for("onboarding"))
 
         user = get_user_by_email(email)
-        if not user or not check_password_hash(user.password_hash, password):
+        password_hash = _user_field(user, "password_hash")
+        if not user or not password_hash or not check_password_hash(password_hash, password):
             flash("Invalid email or password.", "error")
-            return render_template("auth.html", next_url=next_url)
+            return render_template("auth.html", mode="login", email=email)
 
-        login_user(user, remember=True)
-        profile = load_profile(user.user_id)
-        if not profile.onboarding_complete:
-            return redirect(url_for("onboarding"))
+        user_id = _user_field(user, "user_id")
+        user_obj = get_user_by_id(int(user_id)) if user_id is not None else None
+        if user_obj is None:
+            flash("Account could not be loaded.", "error")
+            return render_template("auth.html", mode="login", email=email)
 
-        if _is_safe_next_url(next_url):
-            return redirect(next_url)
-        return redirect(url_for("dashboard"))
+        login_user(user_obj)
+        next_url = request.args.get("next") or url_for("dashboard")
+        return redirect(next_url)
 
-    return render_template("auth.html", next_url=request.args.get("next", ""))
+    return render_template("auth.html", mode="login", email="")
 
 
-@auth_bp.route("/logout", methods=["POST"])
-@login_required
+@auth_bp.route("/logout", methods=["POST", "GET"])
 def logout():
     logout_user()
     flash("Signed out.", "ok")

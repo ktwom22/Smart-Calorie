@@ -97,7 +97,6 @@
 
 <!-- Payoff & Smoothed Weight Hook -->
 <section class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-  <!-- Banked Budget (real payoff, not points/badges) -->
   <div class="rounded-2xl border border-line bg-card p-4">
     <div class="flex items-start justify-between gap-2">
       <div>
@@ -107,7 +106,7 @@
         </div>
         <div class="text-xs text-muted">Earned headroom from locked math—no streaks or points.</div>
       </div>
-      <span class="rounded-lg border border-line bg-paper px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-ink tabular-nums">
+      <span class="shrink-0 rounded-lg border border-line bg-paper px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-ink tabular-nums">
         {{ saved_total }} swap upside
       </span>
     </div>
@@ -126,12 +125,11 @@
     </div>
   </div>
 
-  <!-- Weight Check-in + 7-Day Smoothed Trend -->
   <div class="rounded-2xl border border-line bg-card p-4">
-    <div class="flex items-start justify-between gap-2">
-      <div>
+    <div class="flex flex-wrap items-start justify-between gap-2">
+      <div class="min-w-0">
         <div class="text-[10px] font-bold uppercase tracking-widest text-muted">Smoothed Weight Trend</div>
-        <div class="mt-0.5 flex items-baseline gap-2">
+        <div class="mt-0.5 flex flex-wrap items-baseline gap-2">
           <span class="font-display text-2xl font-extrabold text-ink tabular-nums">{{ latest_smooth_lb }} lb</span>
           <span class="text-xs font-bold tabular-nums {{ 'text-olive' if weight_delta_lb <= 0 else 'text-rust' }}">
             {{ '+' if weight_delta_lb > 0 else '' }}{{ weight_delta_lb }} lb (7d avg)
@@ -140,7 +138,7 @@
         <div class="text-xs text-muted">Sodium bounces won’t hijack your log.</div>
       </div>
 
-      <form method="post" action="{{ url_for('log_weight') }}" class="flex items-center gap-1.5">
+      <form method="post" action="{{ url_for('log_weight') }}" class="flex shrink-0 items-center gap-1.5">
         <input type="number" step="0.1" min="70" max="600" name="weight_lb"
                value="{{ profile.weight_lb }}" aria-label="Weight in lb"
                class="w-20 rounded-lg border border-line bg-paper px-2 py-1.5 text-xs text-ink tabular-nums">
@@ -250,7 +248,7 @@
 
 <!-- Logger Sheet Modal -->
 <div id="logger-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-black/75 sm:items-center sm:p-4">
-  <div class="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-line bg-paper p-5 sm:rounded-3xl">
+  <div class="max-h-[86vh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-line bg-paper p-5 sm:rounded-3xl">
     <div class="flex items-center justify-between">
       <button type="button" onclick="closeLogger()" class="rounded-lg border border-line bg-card px-3 py-1.5 text-xs font-bold uppercase tracking-wider">
         Back
@@ -263,45 +261,46 @@
 
     <!-- 3 quick tiles -->
     <div class="mt-4 grid grid-cols-3 gap-2 text-center text-xs font-bold uppercase tracking-wider">
-      <button type="button" onclick="switchTab('manual')" class="rounded-xl border border-line bg-card p-3 text-ink hover:border-rust">Food Search</button>
-      <button type="button" onclick="switchTab('vision')" class="rounded-xl border border-line bg-card p-3 text-ink hover:border-rust">Meal scan</button>
-      <button type="button" onclick="switchTab('recents')" class="rounded-xl border border-line bg-card p-3 text-ink hover:border-rust">Recents</button>
+      <button type="button" onclick="switchTab('manual')" class="rounded-xl border border-line bg-card p-2.5 text-ink hover:border-rust">Food Search</button>
+      <button type="button" onclick="switchTab('vision')" class="rounded-xl border border-line bg-card p-2.5 text-ink hover:border-rust">Meal scan</button>
+      <button type="button" onclick="switchTab('recents')" class="rounded-xl border border-line bg-card p-2.5 text-ink hover:border-rust">Recents</button>
     </div>
 
-    <div id="venue-list" class="mt-2.5 flex flex-wrap gap-1.5"></div>
+    <div id="venue-list" class="mt-2 flex flex-wrap gap-1.5"></div>
 
-    <!-- 1. Fast Predictive Food Search + Composable Builder + Yesterday Nudge -->
-    <div id="tab-manual" class="mt-4 space-y-3 rounded-2xl border border-line bg-card p-4">
+    <!-- 1. Clean Predictive Food Search + Contained Component Builder -->
+    <div id="tab-manual" class="mt-3 space-y-2.5 rounded-2xl border border-line bg-card p-4">
       <div class="flex items-center justify-between gap-2">
         <label class="block text-[11px] font-bold uppercase tracking-widest text-muted">
-          Food Search &amp; Custom Builder
+          Food Search &amp; Plate Builder
         </label>
         <button type="button" onclick="openBuilderForTypedQuery()"
                 class="rounded-lg border border-rust/60 bg-paper px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-rust hover:bg-rust hover:text-paper">
-          Build components
+          Build plate
         </button>
       </div>
+
       <input id="manual-search" type="text" autocomplete="off"
              oninput="runPredictiveSearch(this.value, 'manual-results', 'manual-search-status', selectManualFood)"
-             placeholder="Type 3+ chars: breakfast burrito, sam adams, wings..."
-             class="w-full rounded-xl border border-line bg-paper px-3.5 py-2.5 text-sm text-ink focus:border-rust focus:outline-none">
-      <div id="manual-search-status" class="text-xs text-muted"></div>
-      <div id="manual-results" class="divide-y divide-line rounded-xl border border-line bg-paper"></div>
+             placeholder="Search (e.g. chicken parm, breakfast burrito)…"
+             class="w-full rounded-xl border border-line bg-paper px-3.5 py-2 text-sm text-ink focus:border-rust focus:outline-none">
+      <div id="manual-search-status" class="text-[11px] text-muted"></div>
+      <div id="manual-results" class="divide-y divide-line overflow-hidden rounded-xl border border-line bg-paper"></div>
 
-      <!-- Composable Ingredient Checklist -->
-      <div id="composite-builder" class="hidden space-y-2.5 rounded-xl border border-rust/50 bg-paper p-3">
+      <!-- Compact Composable Ingredient Checklist -->
+      <div id="composite-builder" class="hidden space-y-2 rounded-xl border border-rust/50 bg-paper p-3">
         <div class="flex items-center justify-between gap-2">
-          <div>
-            <div id="composite-title" class="text-xs font-extrabold uppercase tracking-wider text-rust">Build Your Meal</div>
-            <div id="composite-status" class="text-[11px] text-muted">Select what was inside; calories sum automatically.</div>
+          <div class="min-w-0">
+            <div id="composite-title" class="truncate text-xs font-extrabold uppercase tracking-wider text-rust">Build Your Meal</div>
+            <div id="composite-status" class="text-[11px] text-muted">Toggle ingredients or add custom kcal.</div>
           </div>
           <button type="button" onclick="closeCompositeBuilder()" class="text-xs text-muted hover:text-ink">Hide</button>
         </div>
 
-        <div id="composite-items" class="space-y-1.5"></div>
+        <div id="composite-items" class="max-h-44 space-y-1 overflow-y-auto pr-1"></div>
 
-        <div class="flex gap-2 pt-1">
-          <input id="composite-add-name" type="text" placeholder="Add ingredient (e.g. chorizo, queso)"
+        <div class="flex gap-1.5 pt-0.5">
+          <input id="composite-add-name" type="text" placeholder="Add-on (cheese, marinara)"
                  class="flex-1 rounded-lg border border-line bg-card px-2.5 py-1.5 text-xs text-ink">
           <input id="composite-add-kcal" type="number" min="0" placeholder="kcal"
                  class="w-20 rounded-lg border border-line bg-card px-2 py-1.5 text-xs text-ink">
@@ -311,18 +310,18 @@
           </button>
         </div>
 
-        <div class="flex items-center justify-between rounded-lg border border-line bg-card px-3 py-2 text-xs">
+        <div class="flex items-center justify-between gap-2 rounded-lg border border-line bg-card px-3 py-1.5 text-xs">
           <span id="composite-protein-summary" class="text-muted tabular-nums">0.0g protein</span>
-          <span id="composite-cal-summary" class="font-display text-base font-extrabold text-olive tabular-nums">0 kcal</span>
+          <span id="composite-cal-summary" class="font-display text-sm font-extrabold text-olive tabular-nums">0 kcal</span>
         </div>
 
         <button type="button" onclick="applyCompositeToForm()"
-                class="w-full rounded-lg border border-rust bg-card py-2 text-xs font-extrabold uppercase tracking-wider text-rust hover:bg-rust hover:text-paper">
-          Use Selected Ingredients in Entry
+                class="w-full rounded-lg border border-rust bg-card py-1.5 text-xs font-extrabold uppercase tracking-wider text-rust hover:bg-rust hover:text-paper">
+          Use Plate in Entry
         </button>
       </div>
 
-      <div id="manual-chain-nudge" class="hidden rounded-xl border border-rust/50 bg-paper p-3 text-xs">
+      <div id="manual-chain-nudge" class="hidden rounded-xl border border-rust/50 bg-paper p-2.5 text-xs">
         <div class="flex items-center justify-between gap-2">
           <span class="font-bold uppercase tracking-wider text-rust">Yesterday Pattern</span>
           <span id="manual-nudge-net" class="font-extrabold text-olive tabular-nums"></span>
@@ -330,12 +329,15 @@
         <p id="manual-nudge-text" class="mt-1 text-ink"></p>
       </div>
 
-      <div id="manual-swap-preview" class="hidden space-y-1.5 rounded-xl border border-line bg-paper p-3 text-xs">
-        <div class="font-bold uppercase tracking-wider text-rust">Tap an adjustment before locking</div>
-        <div id="manual-swap-options" class="space-y-1.5"></div>
+      <div id="manual-swap-preview" class="hidden space-y-1.5 rounded-xl border border-line bg-paper p-2.5 text-xs">
+        <div class="flex items-center justify-between">
+          <span class="font-bold uppercase tracking-wider text-rust">Quick adjustments</span>
+          <span id="manual-next-time-count" class="text-[10px] text-muted"></span>
+        </div>
+        <div id="manual-swap-options" class="space-y-1"></div>
       </div>
 
-      <form method="post" action="{{ url_for('log_custom') }}" class="space-y-3 pt-1">
+      <form method="post" action="{{ url_for('log_custom') }}" class="space-y-2.5 pt-1">
         <input type="hidden" name="mode" value="plate">
         <input id="manual-slot" type="hidden" name="meal_slot" value="Breakfast">
         <input id="manual-venue" type="hidden" name="venue_name" value="">
@@ -372,8 +374,8 @@
       </form>
     </div>
 
-    <!-- 2. Photo Scan (Frictionless Viewfinder Card + Inline Fix Results) -->
-    <div id="tab-vision" class="mt-4 hidden space-y-3 rounded-2xl border border-line bg-card p-4">
+    <!-- 2. Photo Scan (Resilient Analyzing Card + Retry/Manual Fallback) -->
+    <div id="tab-vision" class="mt-3 hidden space-y-3 rounded-2xl border border-line bg-card p-4">
       <div class="grid grid-cols-2 gap-2">
         <select id="vision-mode" class="rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink">
           <option value="plate">Home Plate</option>
@@ -388,34 +390,42 @@
 
       <div class="grid grid-cols-2 gap-2">
         <button type="button" onclick="document.getElementById('vision-photo-camera').click()"
-                class="rounded-xl bg-rust px-3 py-3 text-xs font-extrabold uppercase tracking-wider text-paper hover:bg-rustDark">
+                class="rounded-xl bg-rust px-3 py-2.5 text-xs font-extrabold uppercase tracking-wider text-paper hover:bg-rustDark">
           Snap photo
         </button>
         <button type="button" onclick="document.getElementById('vision-photo-library').click()"
-                class="rounded-xl border border-line bg-paper px-3 py-3 text-xs font-bold uppercase tracking-wider text-ink hover:border-rust">
+                class="rounded-xl border border-line bg-paper px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-ink hover:border-rust">
           Library
         </button>
       </div>
 
-      <!-- Optimistic Photo Card (shows immediately on pick or while analyzing) -->
       <div id="vision-analyzing-card" class="hidden overflow-hidden rounded-2xl border border-line bg-paper">
         <div class="flex items-center gap-3 p-3">
-          <img id="vision-preview-img" alt="Meal preview" class="h-16 w-16 shrink-0 rounded-xl object-cover bg-card">
+          <img id="vision-preview-img" alt="Meal preview" class="h-14 w-14 shrink-0 rounded-xl object-cover bg-card">
           <div class="min-w-0 flex-1">
             <div class="flex items-center justify-between gap-2">
               <span id="vision-analyzing-title" class="truncate text-sm font-bold text-ink">Analyzing food…</span>
               <span id="vision-file-label" class="shrink-0 text-[10px] text-muted"></span>
             </div>
-            <div id="vision-status" class="mt-0.5 text-xs text-muted">Breaking down ingredients &amp; swaps…</div>
+            <div id="vision-status" class="mt-0.5 text-xs text-muted">Detecting ingredients &amp; swaps…</div>
             <div id="vision-progress-bar" class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-card">
               <div class="h-full w-2/3 animate-pulse rounded-full bg-rust"></div>
+            </div>
+            <div id="vision-error-actions" class="mt-2 hidden flex gap-2">
+              <button type="button" onclick="analyzePhotoDraft()"
+                      class="rounded-lg bg-rust px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wider text-paper">
+                Retry scan
+              </button>
+              <button type="button" onclick="openVisionManualFallback()"
+                      class="rounded-lg border border-line bg-card px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-ink">
+                Enter manually
+              </button>
             </div>
           </div>
         </div>
       </div>
 
       <div id="vision-builder" class="hidden space-y-3 border-t border-line pt-3">
-        <!-- Title + Stepper (- 1 +) + Fix Results toggle -->
         <div class="flex items-center gap-2">
           <input id="vision-title" class="min-w-0 flex-1 rounded-xl border border-line bg-paper px-3 py-2 text-sm font-semibold text-ink" placeholder="Meal title">
           <div class="flex shrink-0 items-center rounded-xl border border-line bg-paper">
@@ -425,7 +435,6 @@
           </div>
         </div>
 
-        <!-- 4 compact macro tiles -->
         <div class="grid grid-cols-4 gap-1.5 text-center">
           <div class="rounded-xl border border-line bg-paper px-2 py-2">
             <div class="text-[10px] uppercase tracking-wider text-muted">Calories</div>
@@ -460,9 +469,8 @@
           </button>
         </div>
 
-        <!-- Collapsible Fix Results Drawer -->
         <div id="vision-fix-drawer" class="hidden space-y-2.5 rounded-2xl border border-line bg-paper p-3">
-          <div id="vision-ingredients" class="space-y-2"></div>
+          <div id="vision-ingredients" class="max-h-40 space-y-2 overflow-y-auto pr-1"></div>
 
           <div class="flex gap-2">
             <input id="vision-quick-name" type="text" placeholder="Quick add (e.g. cheese, salsa)"
@@ -480,7 +488,7 @@
             <div class="mt-1.5 flex gap-2">
               <input id="ing-search" type="text" autocomplete="off"
                      oninput="runPredictiveSearch(this.value, 'ing-results', 'ing-search-status', addIngredientFromCatalog)"
-                     placeholder="Type 3+ chars to search..."
+                     placeholder="Type 3+ chars to search…"
                      class="w-full rounded-lg border border-line bg-paper px-3 py-1.5 text-xs text-ink">
               <button type="button" onclick="estimateTypedIngredient()"
                       class="shrink-0 rounded-lg border border-line bg-paper px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-ink hover:border-rust">
@@ -494,8 +502,8 @@
       </div>
     </div>
 
-    <!-- 3. Recents (Leftovers & Daily Staples Only) -->
-    <div id="tab-recents" class="mt-4 hidden space-y-2.5 rounded-2xl border border-line bg-card p-4">
+    <!-- 3. Recents -->
+    <div id="tab-recents" class="mt-3 hidden space-y-2.5 rounded-2xl border border-line bg-card p-4">
       <div class="flex items-center justify-between">
         <span class="text-[11px] font-bold uppercase tracking-widest text-muted">Recent Meals &amp; Leftovers</span>
         <span class="text-[11px] text-muted">Last 14 days</span>
@@ -532,7 +540,7 @@
         </form>
       {% else %}
         <p class="rounded-xl border border-line bg-paper px-4 py-5 text-center text-xs text-muted">
-          No recent meals logged in the last 14 days yet. Log a meal via Food Search or Meal scan and it will appear here.
+          No recent meals logged in the last 14 days yet.
         </p>
       {% endfor %}
     </div>
@@ -595,7 +603,7 @@ let currentSlot = "Breakfast";
 let visionDraft = { title: "", mealQty: 1, ingredients: [], micro_swap: "", saved: 0, swap_options: [], applied_labels: [] };
 
 const COMPOSITE_KEYWORDS = [
-  "burrito", "bowl", "taco", "quesadilla", "sandwich", "sub", "wrap", "salad", "omelet", "omelette", "poke", "nachos"
+  "burrito", "bowl", "taco", "quesadilla", "sandwich", "sub", "wrap", "salad", "omelet", "omelette", "poke", "nachos", "parm", "parmesan"
 ];
 
 const STARTER_COMPONENTS = {
@@ -604,10 +612,14 @@ const STARTER_COMPONENTS = {
     { name: "Scrambled eggs", serving: "2 large", calories: 140, protein_g: 12.0, carbs_g: 1.0, fat_g: 10.0, selected: true },
     { name: "Shredded cheddar cheese", serving: "1/4 cup", calories: 110, protein_g: 7.0, carbs_g: 1.0, fat_g: 9.0, selected: true },
     { name: "Bacon crumbles", serving: "2 strips", calories: 86, protein_g: 6.0, carbs_g: 0.4, fat_g: 6.6, selected: false },
-    { name: "Sausage crumbles", serving: "1 oz", calories: 105, protein_g: 5.0, carbs_g: 0.5, fat_g: 9.0, selected: false },
-    { name: "Hash browns", serving: "1/3 cup", calories: 70, protein_g: 1.0, carbs_g: 10.0, fat_g: 3.0, selected: false },
     { name: "Salsa", serving: "2 tbsp", calories: 10, protein_g: 0.4, carbs_g: 2.0, fat_g: 0.0, selected: false },
-    { name: "Sour cream / crema", serving: "1 tbsp", calories: 30, protein_g: 0.3, carbs_g: 0.7, fat_g: 2.8, selected: false },
+  ],
+  parm: [
+    { name: "Breaded chicken cutlet", serving: "1 piece", calories: 320, protein_g: 28.0, carbs_g: 18.0, fat_g: 14.0, selected: true },
+    { name: "Marinara sauce", serving: "1/2 cup", calories: 70, protein_g: 2.0, carbs_g: 10.0, fat_g: 2.5, selected: true },
+    { name: "Melted mozzarella", serving: "1/3 cup", calories: 110, protein_g: 8.0, carbs_g: 1.0, fat_g: 8.0, selected: true },
+    { name: "Parmesan finish", serving: "1 tbsp", calories: 25, protein_g: 2.0, carbs_g: 0.0, fat_g: 1.5, selected: false },
+    { name: "Pasta side", serving: "1/2 cup cooked", calories: 110, protein_g: 4.0, carbs_g: 21.0, fat_g: 1.0, selected: false },
   ],
 };
 
@@ -619,6 +631,7 @@ const QUICK_ADDON_ESTIMATES = [
   { match: "bacon", calories: 86, protein_g: 6.0 },
   { match: "sausage", calories: 105, protein_g: 5.0 },
   { match: "cheese", calories: 110, protein_g: 7.0 },
+  { match: "marinara", calories: 70, protein_g: 2.0 },
   { match: "egg", calories: 72, protein_g: 6.0 },
 ];
 
@@ -656,43 +669,60 @@ function runPredictiveSearch(query, boxId, statusId, onPick) {
 
   if (q.length < 3) {
     box.innerHTML = "";
-    if (status) status.textContent = q.length ? "Type at least 3 characters..." : "";
+    if (status) status.textContent = q.length ? "Type at least 3 characters…" : "";
     return;
   }
 
-  if (status) status.textContent = "Searching...";
+  if (status) status.textContent = "Searching…";
   searchTimer = setTimeout(async () => {
     searchController = new AbortController();
     try {
-      const res = await fetch(`/api/foods/search?q=${encodeURIComponent(q)}`, {
-        signal: searchController.signal,
-      });
+      const res = await fetch(`/api/foods/search?q=${encodeURIComponent(q)}`, { signal: searchController.signal });
       const data = await res.json();
       box.innerHTML = "";
       if (!res.ok) {
         if (status) status.textContent = data.error || "Search failed—enter manually below.";
         return;
       }
-      const items = data.items || [];
+      const items = (data.items || []).slice(0, 5);
       if (!items.length) {
-        if (status) status.textContent = "No matches—try Build components or enter manually.";
+        if (status) status.textContent = "No matches—tap Build plate or enter below.";
         return;
       }
       if (status) status.textContent = "";
       items.forEach((item) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-card";
-        btn.innerHTML = `<span><strong class="text-ink">${item.name}</strong> <span class="text-muted">· ${item.serving}</span></span><span class="font-bold text-rust tabular-nums">${item.calories} kcal</span>`;
-        btn.onclick = () => { onPick(item); box.innerHTML = ""; };
-        box.appendChild(btn);
+        const row = document.createElement("div");
+        row.className = "flex items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-card";
+
+        const pickBtn = document.createElement("button");
+        pickBtn.type = "button";
+        pickBtn.className = "min-w-0 flex-1 text-left";
+        pickBtn.innerHTML = `<strong class="text-ink">${item.name}</strong> <span class="text-muted">· ${item.serving}</span>`;
+        pickBtn.onclick = () => { onPick(item); box.innerHTML = ""; };
+
+        const right = document.createElement("div");
+        right.className = "flex shrink-0 items-center gap-2";
+        right.innerHTML = `<span class="font-bold text-rust tabular-nums">${item.calories} kcal</span>`;
+
+        if (isCompositeFood(item.name) || isCompositeFood(q)) {
+          const buildBtn = document.createElement("button");
+          buildBtn.type = "button";
+          buildBtn.textContent = "Build";
+          buildBtn.className = "rounded border border-line bg-card px-1.5 py-0.5 text-[10px] font-bold uppercase text-ink hover:border-rust";
+          buildBtn.onclick = () => { box.innerHTML = ""; openCompositeBuilder(item.name); };
+          right.appendChild(buildBtn);
+        }
+
+        row.appendChild(pickBtn);
+        row.appendChild(right);
+        box.appendChild(row);
       });
     } catch (err) {
       if (err.name !== "AbortError" && status) {
         status.textContent = "Search error—enter manually below.";
       }
     }
-  }, 500);
+  }, 350);
 }
 
 function isCompositeFood(name) {
@@ -709,6 +739,12 @@ function closeCompositeBuilder() {
   document.getElementById("composite-builder").classList.add("hidden");
 }
 
+function starterForName(foodName) {
+  const lower = (foodName || "").toLowerCase();
+  if (lower.includes("parm") || lower.includes("parmesan")) return STARTER_COMPONENTS.parm;
+  return STARTER_COMPONENTS.burrito;
+}
+
 async function openCompositeBuilder(foodName) {
   const seq = ++builderSeq;
   compositeMealName = foodName;
@@ -717,15 +753,13 @@ async function openCompositeBuilder(foodName) {
   document.getElementById("composite-title").textContent = `Build: ${foodName}`;
   panel.classList.remove("hidden");
 
-  const lower = foodName.toLowerCase();
-  const presetKey = Object.keys(STARTER_COMPONENTS).find((k) => lower.includes(k));
-  compositeItems = (STARTER_COMPONENTS[presetKey] || STARTER_COMPONENTS.burrito).map((c) => ({
+  compositeItems = starterForName(foodName).map((c) => ({
     ...c,
     qty: 1,
     carbs_g: c.carbs_g || 0,
     fat_g: c.fat_g || 0,
   }));
-  status.textContent = "Instant list ready — refining with AI...";
+  status.textContent = "Starter plate ready…";
   renderCompositeItems();
 
   try {
@@ -736,9 +770,8 @@ async function openCompositeBuilder(foodName) {
     });
     const data = await res.json();
     if (seq !== builderSeq) return;
-    const incoming = data.components || [];
+    const incoming = (data.components || []).slice(0, 6);
     if (incoming.length) {
-      const selectedByName = new Map(compositeItems.map((c) => [c.name.toLowerCase(), c.selected]));
       compositeItems = incoming.map((c) => ({
         name: c.name,
         serving: c.serving || "1 serving",
@@ -747,18 +780,12 @@ async function openCompositeBuilder(foodName) {
         protein_g: Number(c.protein_g || 0),
         carbs_g: Number(c.carbs_g || 0),
         fat_g: Number(c.fat_g || 0),
-        selected: selectedByName.has(c.name.toLowerCase())
-          ? selectedByName.get(c.name.toLowerCase())
-          : Boolean(c.default_selected),
+        selected: Boolean(c.default_selected),
       }));
-      status.textContent = "Toggle what was on it, or add missing ingredients below.";
+      status.textContent = "Toggle items or add custom kcal.";
       renderCompositeItems();
     }
-  } catch (_) {
-    if (seq === builderSeq) {
-      status.textContent = "Using starter list — add custom ingredients anytime.";
-    }
-  }
+  } catch (_) {}
 }
 
 function editRecentMeal(btn) {
@@ -766,19 +793,20 @@ function editRecentMeal(btn) {
   const cal = Number(btn.dataset.cal || 0);
   const pro = Number(btn.dataset.pro || 0);
 
+  closeLogger();
   switchTab("manual");
+  openLogger(currentSlot);
   document.getElementById("manual-search").value = name;
   document.getElementById("manual-title").value = name;
 
   compositeMealName = name;
   compositeItems = [
-    { name, serving: "1 logged serving", qty: 1, calories: cal, protein_g: pro, carbs_g: 0, fat_g: 0, selected: true },
+    { name, serving: "base", qty: 1, calories: cal, protein_g: pro, carbs_g: 0, fat_g: 0, selected: true },
     { name: "Shredded cheddar cheese", serving: "1/4 cup", qty: 1, calories: 110, protein_g: 7.0, carbs_g: 1.0, fat_g: 9.0, selected: false },
-    { name: "Bacon crumbles", serving: "2 strips", qty: 1, calories: 86, protein_g: 6.0, carbs_g: 0.4, fat_g: 6.6, selected: false },
     { name: "Salsa", serving: "2 tbsp", qty: 1, calories: 10, protein_g: 0.4, carbs_g: 2.0, fat_g: 0.0, selected: false },
   ];
   document.getElementById("composite-title").textContent = `Adjust: ${name}`;
-  document.getElementById("composite-status").textContent = "Check add-ons or type anything below (e.g. cheese, avocado).";
+  document.getElementById("composite-status").textContent = "Check add-ons or type custom kcal.";
   document.getElementById("composite-builder").classList.remove("hidden");
   renderCompositeItems();
 }
@@ -795,11 +823,11 @@ function renderCompositeItems() {
       totalPro += (item.protein_g || 0) * (item.qty || 1);
     }
     const row = document.createElement("label");
-    row.className = `flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs ${
+    row.className = `flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
       item.selected ? "border-rust/70 bg-card text-ink" : "border-line bg-card/50 text-muted"
     }`;
     row.innerHTML = `
-      <span class="flex items-center gap-2 min-w-0">
+      <span class="flex min-w-0 items-center gap-2">
         <input type="checkbox" ${item.selected ? "checked" : ""} class="accent-rust"
                onchange="compositeItems[${idx}].selected = this.checked; renderCompositeItems();">
         <span class="truncate"><strong>${item.name}</strong> <span class="text-muted">· ${item.serving}</span></span>
@@ -825,17 +853,10 @@ async function addCustomCompositeIngredient() {
   const initialKcal = manualKcal !== null ? manualKcal : (preset ? preset.calories : 90);
   const initialPro = preset ? preset.protein_g : 0;
 
-  const item = {
-    name,
-    serving: "1 serving",
-    qty: 1,
-    calories: initialKcal,
-    protein_g: initialPro,
-    carbs_g: 0,
-    fat_g: 0,
-    selected: true,
-  };
-  const idx = compositeItems.push(item) - 1;
+  const idx = compositeItems.push({
+    name, serving: "1 serving", qty: 1,
+    calories: initialKcal, protein_g: initialPro, carbs_g: 0, fat_g: 0, selected: true,
+  }) - 1;
   nameEl.value = "";
   if (kcalEl) kcalEl.value = "";
   renderCompositeItems();
@@ -845,7 +866,6 @@ async function addCustomCompositeIngredient() {
     return;
   }
 
-  status.textContent = `Added ${name} (~${initialKcal} kcal) — verifying...`;
   try {
     const res = await fetch("/api/foods/estimate", {
       method: "POST",
@@ -858,7 +878,6 @@ async function addCustomCompositeIngredient() {
       compositeItems[idx].protein_g = Number(data.protein_g ?? initialPro);
       compositeItems[idx].carbs_g = Number(data.carbs_g ?? 0);
       compositeItems[idx].fat_g = Number(data.fat_g ?? 0);
-      status.textContent = `Updated ${name} (${compositeItems[idx].calories} kcal).`;
       renderCompositeItems();
     }
   } catch (_) {}
@@ -872,7 +891,7 @@ function applyCompositeToForm() {
   const totalFat = chosen.reduce((acc, c) => acc + (c.fat_g || 0) * (c.qty || 1), 0);
 
   manualBase = {
-    name: compositeMealName || "Custom Burrito",
+    name: compositeMealName || "Custom Plate",
     serving: `${chosen.length} items`,
     calories: totalCal,
     protein_g: Number(totalPro.toFixed(1)),
@@ -881,7 +900,7 @@ function applyCompositeToForm() {
   };
   manualAppliedSwap = null;
   document.getElementById("manual-qty").value = 1;
-  document.getElementById("manual-title").value = `${manualBase.name} (${chosen.map((c) => c.name).slice(0, 3).join(", ")})`;
+  document.getElementById("manual-title").value = `${manualBase.name} (${chosen.map((c) => c.name).slice(0, 2).join(", ")})`;
   document.getElementById("manual-ingredients-json").value = JSON.stringify(chosen);
   recalcManual();
   closeCompositeBuilder();
@@ -889,12 +908,8 @@ function applyCompositeToForm() {
 
 function renderManualChainNudge(nudge) {
   const box = document.getElementById("manual-chain-nudge");
-  if (!nudge) {
-    box.classList.add("hidden");
-    return;
-  }
-  document.getElementById("manual-nudge-net").textContent =
-    `${nudge.net_saved_calories > 0 ? "+" : ""}${nudge.net_saved_calories} kcal net`;
+  if (!nudge) { box.classList.add("hidden"); return; }
+  document.getElementById("manual-nudge-net").textContent = `${nudge.net_saved_calories > 0 ? "+" : ""}${nudge.net_saved_calories} kcal net`;
   document.getElementById("manual-nudge-text").textContent = nudge.message;
   box.classList.remove("hidden");
 }
@@ -912,21 +927,12 @@ async function selectManualFood(item) {
   document.getElementById("manual-saved").value = 0;
   recalcManual();
 
-  if (isCompositeFood(item.name)) {
-    openCompositeBuilder(item.name);
-  }
-
   try {
     const [swapsRes, nudgeRes] = await Promise.all([
       fetch("/api/foods/swaps", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: item.name,
-          calories: item.calories,
-          protein_g: item.protein_g,
-          qty: qty,
-        }),
+        body: JSON.stringify({ name: item.name, calories: item.calories, protein_g: item.protein_g, qty }),
       }),
       fetch("/api/foods/nudge", {
         method: "POST",
@@ -948,9 +954,10 @@ async function selectManualFood(item) {
 function renderManualSwapButtons() {
   const preview = document.getElementById("manual-swap-preview");
   const list = document.getElementById("manual-swap-options");
+  const countEl = document.getElementById("manual-next-time-count");
   list.innerHTML = "";
 
-  const adjustOpts = manualSwapOptions.filter((o) => (o.kind || "adjust") === "adjust");
+  const adjustOpts = manualSwapOptions.filter((o) => (o.kind || "adjust") === "adjust").slice(0, 2);
   const nextTimeOpts = manualSwapOptions.filter((o) => o.kind === "next_time");
 
   if (!adjustOpts.length && !nextTimeOpts.length) {
@@ -958,36 +965,19 @@ function renderManualSwapButtons() {
     return;
   }
   document.getElementById("manual-swap-options-json").value = JSON.stringify(manualSwapOptions);
+  countEl.textContent = nextTimeOpts.length ? `${nextTimeOpts.length} next-time ideas saved` : "";
 
   adjustOpts.forEach((o) => {
     const active = manualAppliedSwap && manualAppliedSwap.label === o.label;
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = `flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left ${
+    btn.className = `flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left ${
       active ? "border-rust bg-card text-ink" : "border-line bg-paper text-ink hover:border-rust"
     }`;
-    btn.innerHTML = `<span><strong class="text-rust">[${active ? "Applied" : "Adjust"}]</strong> ${o.label} <span class="text-muted">— ${o.detail}</span></span><span class="shrink-0 font-bold text-olive tabular-nums">-${o.saved_calories} kcal</span>`;
-    btn.onclick = () => {
-      manualAppliedSwap = active ? null : o;
-      recalcManual();
-      renderManualSwapButtons();
-    };
+    btn.innerHTML = `<span class="truncate"><strong class="text-rust">[${active ? "Applied" : "Adjust"}]</strong> ${o.label}</span><span class="shrink-0 font-bold text-olive tabular-nums">-${o.saved_calories} kcal</span>`;
+    btn.onclick = () => { manualAppliedSwap = active ? null : o; recalcManual(); renderManualSwapButtons(); };
     list.appendChild(btn);
   });
-
-  if (nextTimeOpts.length) {
-    const header = document.createElement("div");
-    header.className = "pt-2 text-[10px] font-bold uppercase tracking-wider text-muted";
-    header.textContent = "Next time swaps (shown after lock & in ledger)";
-    list.appendChild(header);
-
-    nextTimeOpts.forEach((o) => {
-      const card = document.createElement("div");
-      card.className = "flex items-center justify-between gap-2 rounded-lg border border-line/70 bg-card/60 px-2.5 py-2 text-muted";
-      card.innerHTML = `<span><strong class="text-ink">${o.label}</strong> — ${o.detail}</span><span class="shrink-0 font-semibold text-rust tabular-nums">-${o.saved_calories} kcal</span>`;
-      list.appendChild(card);
-    });
-  }
 
   preview.classList.remove("hidden");
 }
@@ -1022,7 +1012,28 @@ function onVisionFilePicked(input) {
   const img = document.getElementById("vision-preview-img");
   img.src = URL.createObjectURL(file);
   document.getElementById("vision-analyzing-card").classList.remove("hidden");
+  document.getElementById("vision-error-actions").classList.add("hidden");
   analyzePhotoDraft();
+}
+
+function openVisionManualFallback() {
+  const fallbackName = (selectedVisionFile?.name || "Scanned Meal").replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ");
+  visionDraft = {
+    title: fallbackName,
+    mealQty: 1,
+    ingredients: [{ name: fallbackName, serving: "1 plate", qty: 1, calories: 450, protein_g: 25, carbs_g: 40, fat_g: 18 }],
+    micro_swap: "",
+    saved: 0,
+    swap_options: [],
+    applied_labels: [],
+  };
+  document.getElementById("vision-analyzing-title").textContent = fallbackName;
+  document.getElementById("vision-status").textContent = "Manual fallback ready—adjust items below.";
+  document.getElementById("vision-error-actions").classList.add("hidden");
+  document.getElementById("vision-title").value = fallbackName;
+  document.getElementById("vision-builder").classList.remove("hidden");
+  document.getElementById("vision-fix-drawer").classList.remove("hidden");
+  renderVisionIngredients();
 }
 
 async function analyzePhotoDraft() {
@@ -1033,65 +1044,76 @@ async function analyzePhotoDraft() {
   const titleEl = document.getElementById("vision-analyzing-title");
   const bar = document.getElementById("vision-progress-bar");
   const card = document.getElementById("vision-analyzing-card");
+  const errActions = document.getElementById("vision-error-actions");
+
+  card.classList.remove("hidden");
+  errActions.classList.add("hidden");
 
   if (!file) {
-    card.classList.remove("hidden");
+    bar.classList.add("hidden");
     status.textContent = "Tap Snap photo or Library first.";
+    errActions.classList.remove("hidden");
     return;
   }
 
-  card.classList.remove("hidden");
   bar.classList.remove("hidden");
   titleEl.textContent = "Analyzing food…";
-  status.textContent = "Detecting ingredients & swap options…";
+  status.textContent = "Detecting ingredients & swaps…";
 
   const fd = new FormData();
   fd.append("photo", file);
   fd.append("mode", document.getElementById("vision-mode").value);
   fd.append("venue_name", document.getElementById("venue_name").value);
 
-  const res = await fetch("/api/vision/analyze", { method: "POST", body: fd });
-  const data = await res.json();
-  if (!res.ok) {
+  try {
+    const res = await fetch("/api/vision/analyze", { method: "POST", body: fd });
+    const data = await res.json();
     bar.classList.add("hidden");
-    titleEl.textContent = "Scan needs attention";
-    status.textContent = data.error || "Vision analysis failed.";
-    return;
+
+    if (!res.ok) {
+      titleEl.textContent = "Scan couldn't finish";
+      status.textContent = data.error || "Vision API error.";
+      errActions.classList.remove("hidden");
+      return;
+    }
+
+    const opts = data.swap_options || [];
+    visionDraft = {
+      title: data.title || "Meal",
+      mealQty: 1,
+      ingredients: (data.ingredients || []).map((i) => ({ ...i, qty: i.qty || 1 })),
+      micro_swap: data.micro_swap || "",
+      saved: opts.length ? Math.max(...opts.map((o) => o.saved_calories || 0)) : (data.estimated_savings_next_time || 0),
+      swap_options: opts,
+      applied_labels: [],
+    };
+
+    titleEl.textContent = visionDraft.title;
+    status.textContent = "Ready—tap Lock Meal or Fix Results.";
+    document.getElementById("vision-title").value = visionDraft.title;
+    document.getElementById("vision-meal-qty").textContent = "1×";
+    document.getElementById("vision-swap").textContent = visionDraft.micro_swap ? `Next time: ${visionDraft.micro_swap}` : "";
+
+    const candBox = document.getElementById("vision-candidates");
+    candBox.innerHTML = "";
+    (data.portion_candidates || []).forEach((label) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.textContent = label;
+      chip.className = "rounded-lg border border-rust bg-paper px-3 py-1 text-xs font-bold text-rust";
+      chip.onclick = () => { document.getElementById("vision-title").value = `${visionDraft.title} · ${label}`; };
+      candBox.appendChild(chip);
+    });
+
+    renderVisionSwapButtons();
+    document.getElementById("vision-builder").classList.remove("hidden");
+    renderVisionIngredients();
+  } catch (err) {
+    bar.classList.add("hidden");
+    titleEl.textContent = "Network error";
+    status.textContent = err.message || "Could not reach /api/vision/analyze.";
+    errActions.classList.remove("hidden");
   }
-
-  const opts = data.swap_options || [];
-  visionDraft = {
-    title: data.title || "Meal",
-    mealQty: 1,
-    ingredients: (data.ingredients || []).map((i) => ({ ...i, qty: i.qty || 1 })),
-    micro_swap: data.micro_swap || "",
-    saved: opts.length ? Math.max(...opts.map((o) => o.saved_calories || 0)) : (data.estimated_savings_next_time || 0),
-    swap_options: opts,
-    applied_labels: [],
-  };
-
-  bar.classList.add("hidden");
-  titleEl.textContent = visionDraft.title;
-  status.textContent = "Ready — tap Lock Meal or Fix Results.";
-
-  document.getElementById("vision-title").value = visionDraft.title;
-  document.getElementById("vision-meal-qty").textContent = "1×";
-  document.getElementById("vision-swap").textContent = visionDraft.micro_swap ? `Next time: ${visionDraft.micro_swap}` : "";
-
-  const candBox = document.getElementById("vision-candidates");
-  candBox.innerHTML = "";
-  (data.portion_candidates || []).forEach((label) => {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.textContent = label;
-    chip.className = "rounded-lg border border-rust bg-paper px-3 py-1 text-xs font-bold text-rust";
-    chip.onclick = () => { document.getElementById("vision-title").value = `${visionDraft.title} · ${label}`; };
-    candBox.appendChild(chip);
-  });
-
-  renderVisionSwapButtons();
-  document.getElementById("vision-builder").classList.remove("hidden");
-  renderVisionIngredients();
 }
 
 function stepVisionMealQty(delta) {
@@ -1107,7 +1129,7 @@ function toggleVisionFixDrawer() {
 function renderVisionSwapButtons() {
   const optBox = document.getElementById("vision-swap-options");
   optBox.innerHTML = "";
-  (visionDraft.swap_options || []).forEach((o) => {
+  (visionDraft.swap_options || []).slice(0, 3).forEach((o) => {
     const idx = visionDraft.applied_labels.indexOf(o.label);
     const active = idx !== -1;
     const btn = document.createElement("button");
@@ -1123,14 +1145,9 @@ function renderVisionSwapButtons() {
       } else {
         visionDraft.applied_labels.push(o.label);
         visionDraft.ingredients.push({
-          name: `Swap: ${o.label}`,
-          serving: "modifier",
-          qty: 1,
+          name: `Swap: ${o.label}`, serving: "modifier", qty: 1,
           calories: -Math.abs(Number(o.saved_calories || 0)),
-          protein_g: Number(o.protein_delta_g || 0),
-          carbs_g: 0,
-          fat_g: 0,
-          _swapLabel: o.label,
+          protein_g: Number(o.protein_delta_g || 0), carbs_g: 0, fat_g: 0, _swapLabel: o.label,
         });
       }
       renderVisionSwapButtons();
@@ -1149,13 +1166,9 @@ function addQuickVisionIngredient() {
   const manualKcal = kcalEl && kcalEl.value !== "" ? Math.max(0, Number(kcalEl.value)) : null;
   const preset = QUICK_ADDON_ESTIMATES.find((p) => name.toLowerCase().includes(p.match));
   visionDraft.ingredients.push({
-    name,
-    serving: "1 serving",
-    qty: 1,
+    name, serving: "1 serving", qty: 1,
     calories: manualKcal !== null ? manualKcal : (preset ? preset.calories : 90),
-    protein_g: preset ? preset.protein_g : 0,
-    carbs_g: 0,
-    fat_g: 0,
+    protein_g: preset ? preset.protein_g : 0, carbs_g: 0, fat_g: 0,
   });
   nameEl.value = "";
   if (kcalEl) kcalEl.value = "";
@@ -1164,13 +1177,8 @@ function addQuickVisionIngredient() {
 
 function addIngredientFromCatalog(item) {
   visionDraft.ingredients.push({
-    name: item.name,
-    serving: item.serving,
-    qty: 1,
-    calories: item.calories,
-    protein_g: item.protein_g,
-    carbs_g: item.carbs_g,
-    fat_g: item.fat_g,
+    name: item.name, serving: item.serving, qty: 1,
+    calories: item.calories, protein_g: item.protein_g, carbs_g: item.carbs_g, fat_g: item.fat_g,
   });
   document.getElementById("ing-search").value = "";
   document.getElementById("ing-search-status").textContent = "";
@@ -1182,17 +1190,14 @@ async function estimateTypedIngredient() {
   const status = document.getElementById("ing-search-status");
   const name = (input.value || "").trim();
   if (!name) return;
-  status.textContent = "Estimating ingredient macros...";
+  status.textContent = "Estimating…";
   const res = await fetch("/api/foods/estimate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name, serving: "1 serving" }),
   });
   const data = await res.json();
-  if (!res.ok) {
-    status.textContent = data.error || "Could not estimate ingredient.";
-    return;
-  }
+  if (!res.ok) { status.textContent = data.error || "Could not estimate."; return; }
   addIngredientFromCatalog(data);
 }
 
@@ -1225,23 +1230,15 @@ function renderVisionIngredients() {
   });
 
   const mult = visionDraft.mealQty || 1;
-  kcal = Math.max(0, Math.round(kcal * mult));
-  p = Math.max(0, p * mult);
-  c = Math.max(0, c * mult);
-  f = Math.max(0, f * mult);
-
-  document.getElementById("vision-total").textContent = `${kcal}`;
-  document.getElementById("vision-carbs").textContent = `${c.toFixed(0)}g`;
-  document.getElementById("vision-protein").textContent = `${p.toFixed(1)}g`;
-  document.getElementById("vision-fat").textContent = `${f.toFixed(0)}g`;
+  document.getElementById("vision-total").textContent = `${Math.max(0, Math.round(kcal * mult))}`;
+  document.getElementById("vision-carbs").textContent = `${Math.max(0, c * mult).toFixed(0)}g`;
+  document.getElementById("vision-protein").textContent = `${Math.max(0, p * mult).toFixed(1)}g`;
+  document.getElementById("vision-fat").textContent = `${Math.max(0, f * mult).toFixed(0)}g`;
 }
 
 async function lockVisionMeal() {
   const mult = visionDraft.mealQty || 1;
-  const scaledIngredients = visionDraft.ingredients.map((ing) => ({
-    ...ing,
-    qty: Number((ing.qty * mult).toFixed(2)),
-  }));
+  const scaledIngredients = visionDraft.ingredients.map((ing) => ({ ...ing, qty: Number((ing.qty * mult).toFixed(2)) }));
   const baseTitle = document.getElementById("vision-title").value || visionDraft.title;
   const finalTitle = mult === 1 ? baseTitle : `${baseTitle} (${mult}×)`;
 
