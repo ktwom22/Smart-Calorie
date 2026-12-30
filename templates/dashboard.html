@@ -95,6 +95,87 @@
   </div>
 </section>
 
+<!-- Payoff & Smoothed Weight Hook -->
+<section class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+  <!-- Banked Budget (real payoff, not points/badges) -->
+  <div class="rounded-2xl border border-line bg-card p-4">
+    <div class="flex items-start justify-between gap-2">
+      <div>
+        <div class="text-[10px] font-bold uppercase tracking-widest text-rust">Banked Budget · 7d</div>
+        <div class="mt-0.5 font-display text-2xl font-extrabold tabular-nums {{ 'text-olive' if banked_budget >= 0 else 'text-red-400' }}">
+          {{ '+' if banked_budget > 0 else '' }}{{ banked_budget }} kcal
+        </div>
+        <div class="text-xs text-muted">Earned headroom from locked math—no streaks or points.</div>
+      </div>
+      <span class="rounded-lg border border-line bg-paper px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-ink tabular-nums">
+        {{ saved_total }} swap upside
+      </span>
+    </div>
+
+    <div class="mt-3 grid grid-cols-7 items-end gap-1.5 pt-1">
+      {% set max_cal = budget.daily_budget if budget.daily_budget > 0 else 1 %}
+      {% for pt in trend_7d %}
+        {% set bar_pct = (100 if (pt.calories / max_cal * 100) > 100 else (pt.calories / max_cal * 100)) | round(0) %}
+        <div class="flex flex-col items-center gap-1">
+          <div class="flex h-12 w-full items-end rounded-md bg-paper p-0.5">
+            <div class="w-full rounded-sm {{ 'bg-olive' if pt.calories <= pt.budget else 'bg-rust' }}" style="height: {{ bar_pct }}%"></div>
+          </div>
+          <span class="text-[10px] text-muted tabular-nums">{{ pt.date }}</span>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <!-- Weight Check-in + 7-Day Smoothed Trend -->
+  <div class="rounded-2xl border border-line bg-card p-4">
+    <div class="flex items-start justify-between gap-2">
+      <div>
+        <div class="text-[10px] font-bold uppercase tracking-widest text-muted">Smoothed Weight Trend</div>
+        <div class="mt-0.5 flex items-baseline gap-2">
+          <span class="font-display text-2xl font-extrabold text-ink tabular-nums">{{ latest_smooth_lb }} lb</span>
+          <span class="text-xs font-bold tabular-nums {{ 'text-olive' if weight_delta_lb <= 0 else 'text-rust' }}">
+            {{ '+' if weight_delta_lb > 0 else '' }}{{ weight_delta_lb }} lb (7d avg)
+          </span>
+        </div>
+        <div class="text-xs text-muted">Sodium bounces won’t hijack your log.</div>
+      </div>
+
+      <form method="post" action="{{ url_for('log_weight') }}" class="flex items-center gap-1.5">
+        <input type="number" step="0.1" min="70" max="600" name="weight_lb"
+               value="{{ profile.weight_lb }}" aria-label="Weight in lb"
+               class="w-20 rounded-lg border border-line bg-paper px-2 py-1.5 text-xs text-ink tabular-nums">
+        <button class="rounded-lg bg-rust px-2.5 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-paper hover:bg-rustDark">
+          Weigh
+        </button>
+      </form>
+    </div>
+
+    {% if weight_series | length >= 2 %}
+      {% set ns = namespace(min_w=9999.0, max_w=0.0) %}
+      {% for p in weight_series %}
+        {% if p.raw < ns.min_w %}{% set ns.min_w = p.raw %}{% endif %}
+        {% if p.smooth < ns.min_w %}{% set ns.min_w = p.smooth %}{% endif %}
+        {% if p.raw > ns.max_w %}{% set ns.max_w = p.raw %}{% endif %}
+        {% if p.smooth > ns.max_w %}{% set ns.max_w = p.smooth %}{% endif %}
+      {% endfor %}
+      {% set span = (ns.max_w - ns.min_w) if (ns.max_w - ns.min_w) > 0.4 else 1.0 %}
+      {% set count = weight_series | length %}
+      <svg viewBox="0 0 240 54" class="mt-3 h-12 w-full overflow-visible">
+        <polyline fill="none" stroke="currentColor" stroke-opacity="0.28" stroke-width="1.5" stroke-dasharray="2 2"
+                  class="text-muted"
+                  points="{% for p in weight_series %}{{ (loop.index0 / (count - 1) * 240) | round(1) }},{{ (48 - ((p.raw - ns.min_w) / span * 40)) | round(1) }}{% if not loop.last %} {% endif %}{% endfor %}" />
+        <polyline fill="none" stroke="currentColor" stroke-width="2.5"
+                  class="text-olive"
+                  points="{% for p in weight_series %}{{ (loop.index0 / (count - 1) * 240) | round(1) }},{{ (48 - ((p.smooth - ns.min_w) / span * 40)) | round(1) }}{% if not loop.last %} {% endif %}{% endfor %}" />
+      </svg>
+    {% else %}
+      <div class="mt-3 rounded-xl border border-dashed border-line bg-paper px-3 py-2.5 text-[11px] text-muted">
+        Log 2+ weigh-ins to plot raw scale noise vs. your 7-day smoothed trend.
+      </div>
+    {% endif %}
+  </div>
+</section>
+
 <!-- Meals list -->
 <section class="mt-6">
   <div class="mb-2.5 flex items-center justify-between px-1">
@@ -207,7 +288,7 @@
       <div id="manual-search-status" class="text-xs text-muted"></div>
       <div id="manual-results" class="divide-y divide-line rounded-xl border border-line bg-paper"></div>
 
-      <!-- Composable Ingredient Checklist (e.g., Breakfast Burrito) -->
+      <!-- Composable Ingredient Checklist -->
       <div id="composite-builder" class="hidden space-y-2.5 rounded-xl border border-rust/50 bg-paper p-3">
         <div class="flex items-center justify-between gap-2">
           <div>
@@ -291,7 +372,7 @@
       </form>
     </div>
 
-    <!-- 2. Photo Scan (Modern Camera/Library Triggers) -->
+    <!-- 2. Photo Scan -->
     <div id="tab-vision" class="mt-4 hidden space-y-3 rounded-2xl border border-line bg-card p-4">
       <div class="grid grid-cols-2 gap-2">
         <select id="vision-mode" class="rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink">
@@ -327,8 +408,19 @@
         <input id="vision-title" class="w-full rounded-xl border border-line bg-paper px-3 py-2 text-sm font-semibold text-ink" placeholder="Meal title">
         <div id="vision-ingredients" class="space-y-2"></div>
 
+        <div class="flex gap-2">
+          <input id="vision-quick-name" type="text" placeholder="Quick add (e.g. cheese, salsa)"
+                 class="flex-1 rounded-lg border border-line bg-paper px-2.5 py-1.5 text-xs text-ink">
+          <input id="vision-quick-kcal" type="number" min="0" placeholder="kcal"
+                 class="w-20 rounded-lg border border-line bg-paper px-2 py-1.5 text-xs text-ink">
+          <button type="button" onclick="addQuickVisionIngredient()"
+                  class="rounded-lg bg-rust px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-paper hover:bg-rustDark">
+            + Add
+          </button>
+        </div>
+
         <div class="rounded-xl border border-line bg-paper p-3">
-          <div class="text-[11px] font-bold uppercase tracking-widest text-muted">Add Missing Ingredient</div>
+          <div class="text-[11px] font-bold uppercase tracking-widest text-muted">Search or Estimate Ingredient</div>
           <div class="mt-1.5 flex gap-2">
             <input id="ing-search" type="text" autocomplete="off"
                    oninput="runPredictiveSearch(this.value, 'ing-results', 'ing-search-status', addIngredientFromCatalog)"
@@ -364,7 +456,7 @@
       </div>
 
       {% for item in recent_meals %}
-        <form method="post" action="{{ url_for('log_recent') }}" class="flex items-center justify-between gap-3 rounded-2xl border border-line bg-paper px-4 py-3">
+        <form method="post" action="{{ url_for('log_recent') }}" class="flex items-center justify-between gap-2 rounded-2xl border border-line bg-paper px-3.5 py-3">
           <div class="min-w-0 flex-1">
             <div class="truncate text-sm font-bold text-ink">{{ item.name }}</div>
             <div class="text-xs text-muted tabular-nums">
@@ -382,6 +474,14 @@
           <input type="hidden" name="saved_calories_next_time" value="{{ item.saved_calories_next_time }}">
           <input type="number" step="0.5" min="0.5" name="servings" value="1" aria-label="Servings"
                  class="w-16 rounded-lg border border-line bg-card px-2 py-1.5 text-center text-xs text-ink tabular-nums">
+          <button type="button"
+                  data-name="{{ item.name }}"
+                  data-cal="{{ item.calories }}"
+                  data-pro="{{ item.protein_g }}"
+                  onclick="editRecentMeal(this)"
+                  class="rounded-lg border border-line bg-card px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-ink hover:border-rust">
+            Edit
+          </button>
           <button class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-card text-lg font-extrabold text-rust hover:border-rust">+</button>
         </form>
       {% else %}
@@ -392,6 +492,48 @@
     </div>
   </div>
 </div>
+
+<!-- Post-Lock "Next Time" Popup Modal -->
+{% if next_time_popup %}
+<div id="next-time-modal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+  <div class="w-full max-w-md rounded-3xl border border-line bg-paper p-5">
+    <div class="flex items-start justify-between gap-3">
+      <div>
+        <div class="text-[11px] font-bold uppercase tracking-widest text-rust">Locked · Next Time</div>
+        <h3 class="mt-0.5 font-display text-xl font-extrabold text-ink">{{ next_time_popup.name }}</h3>
+        <p class="text-xs text-muted tabular-nums">{{ next_time_popup.calories }} kcal · {{ next_time_popup.protein_g }}g protein finalized</p>
+      </div>
+      <button type="button" onclick="document.getElementById('next-time-modal').remove()"
+              class="rounded-lg border border-line bg-card px-2.5 py-1 text-xs font-bold text-muted hover:text-ink">
+        Close
+      </button>
+    </div>
+
+    <div class="mt-4 space-y-2">
+      {% if next_time_popup.options %}
+        {% for opt in next_time_popup.options %}
+          <div class="rounded-xl border border-line bg-card px-3.5 py-2.5 text-xs">
+            <div class="flex items-center justify-between gap-2">
+              <strong class="text-ink">{{ opt.label }}</strong>
+              <span class="shrink-0 font-extrabold text-rust tabular-nums">-{{ opt.saved_calories }} kcal</span>
+            </div>
+            {% if opt.detail %}<div class="mt-0.5 text-muted">{{ opt.detail }}</div>{% endif %}
+          </div>
+        {% endfor %}
+      {% elif next_time_popup.micro_swap %}
+        <div class="rounded-xl border border-line bg-card px-3.5 py-2.5 text-xs text-ink">
+          {{ next_time_popup.micro_swap }}
+        </div>
+      {% endif %}
+    </div>
+
+    <button type="button" onclick="document.getElementById('next-time-modal').remove()"
+            class="mt-4 w-full rounded-xl bg-rust py-2.5 text-xs font-extrabold uppercase tracking-widest text-paper hover:bg-rustDark">
+      Got it
+    </button>
+  </div>
+</div>
+{% endif %}
 
 <script>
 let searchTimer = null;
@@ -571,6 +713,28 @@ async function openCompositeBuilder(foodName) {
       status.textContent = "Using starter list — add custom ingredients anytime.";
     }
   }
+}
+
+function editRecentMeal(btn) {
+  const name = btn.dataset.name || "Recent Meal";
+  const cal = Number(btn.dataset.cal || 0);
+  const pro = Number(btn.dataset.pro || 0);
+
+  switchTab("manual");
+  document.getElementById("manual-search").value = name;
+  document.getElementById("manual-title").value = name;
+
+  compositeMealName = name;
+  compositeItems = [
+    { name, serving: "1 logged serving", qty: 1, calories: cal, protein_g: pro, carbs_g: 0, fat_g: 0, selected: true },
+    { name: "Shredded cheddar cheese", serving: "1/4 cup", qty: 1, calories: 110, protein_g: 7.0, carbs_g: 1.0, fat_g: 9.0, selected: false },
+    { name: "Bacon crumbles", serving: "2 strips", qty: 1, calories: 86, protein_g: 6.0, carbs_g: 0.4, fat_g: 6.6, selected: false },
+    { name: "Salsa", serving: "2 tbsp", qty: 1, calories: 10, protein_g: 0.4, carbs_g: 2.0, fat_g: 0.0, selected: false },
+  ];
+  document.getElementById("composite-title").textContent = `Adjust: ${name}`;
+  document.getElementById("composite-status").textContent = "Check add-ons or type anything below (e.g. cheese, avocado).";
+  document.getElementById("composite-builder").classList.remove("hidden");
+  renderCompositeItems();
 }
 
 function renderCompositeItems() {
@@ -768,7 +932,7 @@ function renderManualSwapButtons() {
   if (nextTimeOpts.length) {
     const header = document.createElement("div");
     header.className = "pt-2 text-[10px] font-bold uppercase tracking-wider text-muted";
-    header.textContent = "Next time swaps (separate items — won't alter this entry)";
+    header.textContent = "Next time swaps (shown after lock & in ledger)";
     list.appendChild(header);
 
     nextTimeOpts.forEach((o) => {
@@ -898,6 +1062,28 @@ function renderVisionSwapButtons() {
     };
     optBox.appendChild(btn);
   });
+}
+
+function addQuickVisionIngredient() {
+  const nameEl = document.getElementById("vision-quick-name");
+  const kcalEl = document.getElementById("vision-quick-kcal");
+  const name = (nameEl.value || "").trim();
+  if (!name) return;
+
+  const manualKcal = kcalEl && kcalEl.value !== "" ? Math.max(0, Number(kcalEl.value)) : null;
+  const preset = QUICK_ADDON_ESTIMATES.find((p) => name.toLowerCase().includes(p.match));
+  visionDraft.ingredients.push({
+    name,
+    serving: "1 serving",
+    qty: 1,
+    calories: manualKcal !== null ? manualKcal : (preset ? preset.calories : 90),
+    protein_g: preset ? preset.protein_g : 0,
+    carbs_g: 0,
+    fat_g: 0,
+  });
+  nameEl.value = "";
+  if (kcalEl) kcalEl.value = "";
+  renderVisionIngredients();
 }
 
 function addIngredientFromCatalog(item) {

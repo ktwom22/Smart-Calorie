@@ -8,7 +8,7 @@ from typing import Any
 from uuid import uuid4
 
 from dotenv import load_dotenv
-from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
+from flask import Flask, flash, jsonify, redirect, render_template, request, session, url_for
 from flask_login import LoginManager, current_user, login_required
 from openai import OpenAI
 
@@ -18,11 +18,14 @@ from models import (
     LoggedEntry,
     add_meal_entry,
     add_water_log,
+    add_weight_log,
+    compute_smoothed_weight_series,
     get_today_water_oz,
     get_user_by_id,
     init_db,
     list_entries_since,
     list_today_entries,
+    list_weight_logs_since,
     load_profile,
     save_profile,
     undo_last_water_log,
@@ -130,6 +133,21 @@ def _build_recent_meals(user_id: int, limit: int = 12) -> list[dict[str, Any]]:
     return recents
 
 
+def _set_next_time_popup(entry: LoggedEntry) -> None:
+    opts = _parse_swap_options(entry.swap_options_json)
+    next_time = [o for o in opts if o.get("kind") == "next_time"] or opts
+    clean_swap = (entry.micro_swap or "").replace("Next time: ", "").replace("Next time:", "").strip()
+    if not next_time and not clean_swap:
+        return
+    session["last_lock_popup"] = {
+        "name": entry.name,
+        "calories": entry.calories,
+        "protein_g": entry.protein_g,
+        "micro_swap": clean_swap,
+        "options": next_time[:3],
+    }
+
+
 @app.route("/")
 @login_required
 def dashboard():
@@ -153,7 +171,36 @@ def dashboard():
         clean_swap = (e.micro_swap or "").replace("Next time: ", "").replace("Next time:", "").strip()
         ledger_rows.append({"entry": e, "slot": slot, "clean_swap": clean_swap, "swap_options": opts})
 
+    start_7d_iso = (datetime.utcnow() - timedelta(days=7)).isoformat(timespec="seconds")
+    entries_7d = list_entries_since(current_user.user_id, start_7d_iso)
+    by_day: dict[str, int] = {}
+    for e in entries_7d:
+        d = (e.logged_at or "")[:10]
+        if d:
+            by_day[d] = by_day.get(d, 0) + int(e.calories or 0)
+
+    daily_target = int(budget["daily_budget"])
+    banked_budget = 0
+    trend_7d = []
+    for offset in range(6, -1, -1):
+        d = (datetime.utcnow() - timedelta(days=offset)).strftime("%Y-%m-%d")
+        cal = by_day.get(d, 0)
+        if cal > 0:
+            banked_budget += daily_target - cal
+        trend_7d.append({"date": d[5:], "calories": cal, "budget": daily_target})
+
+    start_21d_iso = (datetime.utcnow() - timedelta(days=21)).isoformat(timespec="seconds")
+    weight_logs = list_weight_logs_since(current_user.user_id, start_21d_iso)
+    weight_series = compute_smoothed_weight_series(weight_logs, window=7)
+    latest_smooth_lb = weight_series[-1]["smooth"] if weight_series else round(profile.weight_lb, 1)
+    weight_delta_lb = (
+        round(weight_series[-1]["smooth"] - weight_series[0]["smooth"], 1)
+        if len(weight_series) >= 2
+        else 0.0
+    )
+
     recent_meals = _build_recent_meals(current_user.user_id, limit=12)
+    next_time_popup = session.pop("last_lock_popup", None)
 
     return render_template(
         "dashboard.html",
@@ -168,6 +215,12 @@ def dashboard():
         ledger_rows=ledger_rows,
         entries=entries,
         recent_meals=recent_meals,
+        next_time_popup=next_time_popup,
+        banked_budget=banked_budget,
+        trend_7d=trend_7d,
+        weight_series=weight_series,
+        latest_smooth_lb=latest_smooth_lb,
+        weight_delta_lb=weight_delta_lb,
         has_places=bool(os.getenv("GOOGLE_PLACES_API_KEY")),
         has_openai=bool(os.getenv("OPENAI_API_KEY")),
     )
@@ -194,6 +247,27 @@ def log_water():
         oz = 8
     add_water_log(current_user.user_id, oz)
     flash(f"Logged +{oz} oz water.", "ok")
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/log/weight", methods=["POST"])
+@login_required
+def log_weight():
+    try:
+        weight_lb = float(request.form.get("weight_lb", ""))
+    except ValueError:
+        flash("Enter a valid weight in lb.", "error")
+        return redirect(url_for("dashboard"))
+
+    if not (70.0 <= weight_lb <= 600.0):
+        flash("Weight must be between 70 and 600 lb.", "error")
+        return redirect(url_for("dashboard"))
+
+    add_weight_log(current_user.user_id, weight_lb)
+    profile = load_profile(current_user.user_id)
+    profile.weight_lb = round(weight_lb, 1)
+    save_profile(current_user.user_id, profile)
+    flash(f"Logged {weight_lb:.1f} lb (7-day trend updated).", "ok")
     return redirect(url_for("dashboard"))
 
 
@@ -514,6 +588,7 @@ def log_custom():
         locked_at_log=True,
     )
     add_meal_entry(current_user.user_id, entry)
+    _set_next_time_popup(entry)
     if request.is_json:
         return jsonify({"ok": True, "calories": entry.calories, "redirect": url_for("dashboard")})
     flash(f"Logged {entry.name} ({entry.calories} kcal, finalized).", "ok")
@@ -559,6 +634,7 @@ def log_recent():
         locked_at_log=True,
     )
     add_meal_entry(current_user.user_id, entry)
+    _set_next_time_popup(entry)
     flash(f"Re-logged {entry.name} ({entry.calories} kcal, finalized).", "ok")
     return redirect(url_for("dashboard"))
 
