@@ -190,7 +190,7 @@
 
     <div id="venue-list" class="mt-2.5 flex flex-wrap gap-1.5"></div>
 
-    <!-- 1. Fast Predictive Food Search + Manual Add -->
+    <!-- 1. Fast Predictive Food Search + Pre-Lock Swap Modifiers -->
     <div id="tab-manual" class="mt-4 space-y-3 rounded-2xl border border-line bg-card p-4">
       <label class="block text-[11px] font-bold uppercase tracking-widest text-muted">
         Fast Food / Drink Search (DB + AI Fallback)
@@ -203,8 +203,8 @@
       <div id="manual-results" class="divide-y divide-line rounded-xl border border-line bg-paper"></div>
 
       <div id="manual-swap-preview" class="hidden space-y-1.5 rounded-xl border border-line bg-paper p-3 text-xs">
-        <div class="font-bold uppercase tracking-wider text-rust">Swap options next time</div>
-        <div id="manual-swap-options" class="space-y-1"></div>
+        <div class="font-bold uppercase tracking-wider text-rust">Tap a swap to adjust before locking</div>
+        <div id="manual-swap-options" class="space-y-1.5"></div>
       </div>
 
       <form method="post" action="{{ url_for('log_custom') }}" class="space-y-3 pt-1">
@@ -219,7 +219,7 @@
         <div class="grid grid-cols-4 gap-2 text-xs">
           <label class="space-y-1">
             <span class="text-muted">Qty</span>
-            <input id="manual-qty" type="number" step="0.5" min="0.5" value="1" oninput="recalcManual()"
+            <input id="manual-qty" name="qty" type="number" step="0.5" min="0.5" value="1" oninput="recalcManual()"
                    class="w-full rounded-xl border border-line bg-paper px-2.5 py-2 text-sm text-ink">
           </label>
           <label class="space-y-1">
@@ -243,7 +243,7 @@
       </form>
     </div>
 
-    <!-- 2. Photo Scan -> Editable Ingredients & Swap Options -->
+    <!-- 2. Photo Scan -> Editable Ingredients & Swap Modifiers -->
     <div id="tab-vision" class="mt-4 hidden space-y-3 rounded-2xl border border-line bg-card p-4">
       <div class="grid grid-cols-2 gap-2">
         <select id="vision-mode" class="rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink">
@@ -295,7 +295,7 @@
       </div>
     </div>
 
-    <!-- 3. Live Barcode Camera (html5-qrcode) + Photo / AI Lookup Fallback -->
+    <!-- 3. Live Barcode Camera (html5-qrcode) + Photo / AI Lookup + Swap Modifiers -->
     <form id="tab-snack" method="post" action="{{ url_for('log_snack') }}" class="mt-4 hidden space-y-3 rounded-2xl border border-line bg-card p-4">
       <input id="snack-slot" type="hidden" name="meal_slot" value="Snacks">
       <input id="barcode-product-name-hidden" type="hidden" name="product_name" value="">
@@ -334,7 +334,8 @@
       <div class="grid grid-cols-3 gap-2 text-xs">
         <label class="space-y-1">
           <span class="text-muted">Servings</span>
-          <input type="number" step="0.5" min="0.5" name="servings" value="1" class="w-full rounded-xl border border-line bg-paper px-2.5 py-2 text-sm text-ink">
+          <input id="barcode-servings" type="number" step="0.5" min="0.5" name="servings" value="1" oninput="recalcBarcode()"
+                 class="w-full rounded-xl border border-line bg-paper px-2.5 py-2 text-sm text-ink">
         </label>
         <label class="space-y-1">
           <span class="text-muted">kcal / serv</span>
@@ -346,7 +347,7 @@
         </label>
       </div>
 
-      <div id="barcode-swap-preview" class="hidden space-y-1 rounded-xl border border-line bg-paper p-2.5 text-xs"></div>
+      <div id="barcode-swap-preview" class="hidden space-y-1.5 rounded-xl border border-line bg-paper p-2.5 text-xs"></div>
 
       <button class="w-full rounded-xl bg-rust py-2.5 text-xs font-extrabold uppercase tracking-widest text-paper hover:bg-rustDark">Log Scanned Snack</button>
     </form>
@@ -377,8 +378,13 @@ let barcodeBusy = false;
 let searchTimer = null;
 let searchController = null;
 let manualBase = null;
+let manualAppliedSwap = null;
+let manualSwapOptions = [];
+let barcodeBase = null;
+let barcodeAppliedSwap = null;
+let barcodeSwapOptions = [];
 let currentSlot = "Breakfast";
-let visionDraft = { title: "", ingredients: [], micro_swap: "", saved: 0, swap_options: [] };
+let visionDraft = { title: "", ingredients: [], micro_swap: "", saved: 0, swap_options: [], applied_labels: [] };
 
 function openLogger(slot) {
   currentSlot = slot;
@@ -456,40 +462,86 @@ function runPredictiveSearch(query, boxId, statusId, onPick) {
   }, 500);
 }
 
-function selectManualFood(item) {
+async function selectManualFood(item) {
   manualBase = item;
+  manualAppliedSwap = null;
+  manualSwapOptions = [];
+  const qty = Number(document.getElementById("manual-qty").value || 1);
   document.getElementById("manual-search").value = item.name;
   document.getElementById("manual-title").value = `${item.name} (${item.serving})`;
-  document.getElementById("manual-qty").value = 1;
-  const opts = item.swap_options || [];
-  const topSaved = opts.length ? Math.max(...opts.map((o) => o.saved_calories || 0)) : (item.saved_calories_next_time || 0);
-  document.getElementById("manual-swap").value = item.micro_swap || "";
-  document.getElementById("manual-swap-options-json").value = JSON.stringify(opts);
-  document.getElementById("manual-saved").value = topSaved;
+  document.getElementById("manual-swap").value = "";
+  document.getElementById("manual-swap-options-json").value = "[]";
+  document.getElementById("manual-saved").value = 0;
+  recalcManual();
 
+  try {
+    const res = await fetch("/api/foods/swaps", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: item.name,
+        calories: item.calories,
+        protein_g: item.protein_g,
+        qty: qty,
+      }),
+    });
+    const data = await res.json();
+    manualSwapOptions = data.options || [];
+  } catch (_) {
+    manualSwapOptions = [];
+  }
+  renderManualSwapButtons();
+}
+
+function renderManualSwapButtons() {
   const preview = document.getElementById("manual-swap-preview");
   const list = document.getElementById("manual-swap-options");
   list.innerHTML = "";
-  if (opts.length) {
-    opts.forEach((o) => {
-      const row = document.createElement("div");
-      row.className = "flex items-center justify-between gap-2 text-ink";
-      row.innerHTML = `<span><strong class="text-rust">[${o.tier || "Swap"}]</strong> ${o.label} <span class="text-muted">— ${o.detail}</span></span><span class="font-bold text-olive tabular-nums">-${o.saved_calories} kcal</span>`;
-      list.appendChild(row);
-    });
-    preview.classList.remove("hidden");
-  } else {
+  if (!manualSwapOptions.length) {
     preview.classList.add("hidden");
+    return;
   }
-  recalcManual();
+  document.getElementById("manual-swap-options-json").value = JSON.stringify(manualSwapOptions);
+  manualSwapOptions.forEach((o) => {
+    const active = manualAppliedSwap && manualAppliedSwap.label === o.label;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left ${
+      active ? "border-rust bg-card text-ink" : "border-line bg-paper text-ink hover:border-rust"
+    }`;
+    btn.innerHTML = `<span><strong class="text-rust">[${active ? "Applied" : (o.tier || "Swap")}]</strong> ${o.label} <span class="text-muted">— ${o.detail}</span></span><span class="shrink-0 font-bold text-olive tabular-nums">-${o.saved_calories} kcal</span>`;
+    btn.onclick = () => {
+      manualAppliedSwap = active ? null : o;
+      recalcManual();
+      renderManualSwapButtons();
+    };
+    list.appendChild(btn);
+  });
+  preview.classList.remove("hidden");
 }
 
 function recalcManual() {
   if (!manualBase) return;
   const qty = Math.max(0.5, parseFloat(document.getElementById("manual-qty").value || "1"));
-  document.getElementById("manual-cal").value = Math.round(manualBase.calories * qty);
-  document.getElementById("manual-pro").value = (manualBase.protein_g * qty).toFixed(1);
+  const saved = manualAppliedSwap ? Math.max(0, Number(manualAppliedSwap.saved_calories || 0)) : 0;
+  const deltaPro = manualAppliedSwap ? Number(manualAppliedSwap.protein_delta_g || 0) : 0;
+
+  const cal = Math.max(0, Math.round(manualBase.calories * qty) - saved);
+  const pro = Math.max(0, manualBase.protein_g * qty + deltaPro);
+
+  document.getElementById("manual-cal").value = cal;
+  document.getElementById("manual-pro").value = pro.toFixed(1);
   document.getElementById("manual-cf").textContent = `${(manualBase.carbs_g * qty).toFixed(0)}g / ${(manualBase.fat_g * qty).toFixed(0)}g`;
+
+  if (manualAppliedSwap) {
+    document.getElementById("manual-title").value = `${manualBase.name} (${manualAppliedSwap.label})`;
+    document.getElementById("manual-swap").value = manualAppliedSwap.detail || manualAppliedSwap.label;
+    document.getElementById("manual-saved").value = saved;
+  } else {
+    document.getElementById("manual-title").value = `${manualBase.name} (${manualBase.serving})`;
+    document.getElementById("manual-swap").value = "";
+    document.getElementById("manual-saved").value = 0;
+  }
 }
 
 async function analyzePhotoDraft() {
@@ -519,6 +571,7 @@ async function analyzePhotoDraft() {
     micro_swap: data.micro_swap || "",
     saved: opts.length ? Math.max(...opts.map((o) => o.saved_calories || 0)) : (data.estimated_savings_next_time || 0),
     swap_options: opts,
+    applied_labels: [],
   };
 
   document.getElementById("vision-title").value = visionDraft.title;
@@ -535,18 +588,46 @@ async function analyzePhotoDraft() {
     candBox.appendChild(chip);
   });
 
-  const optBox = document.getElementById("vision-swap-options");
-  optBox.innerHTML = "";
-  opts.forEach((o) => {
-    const card = document.createElement("div");
-    card.className = "flex items-center justify-between gap-2 rounded-xl border border-line bg-paper px-3 py-2 text-xs";
-    card.innerHTML = `<div><span class="text-[10px] font-bold uppercase tracking-wider text-rust">${o.tier || "Swap"}</span> <strong class="text-ink">${o.label}</strong><div class="text-muted">${o.detail}</div></div><span class="font-extrabold text-olive tabular-nums">-${o.saved_calories} kcal</span>`;
-    optBox.appendChild(card);
-  });
-
-  status.textContent = "Adjust portions or add missing ingredients before locking.";
+  renderVisionSwapButtons();
+  status.textContent = "Tap a swap to apply it now, or adjust ingredients before locking.";
   document.getElementById("vision-builder").classList.remove("hidden");
   renderVisionIngredients();
+}
+
+function renderVisionSwapButtons() {
+  const optBox = document.getElementById("vision-swap-options");
+  optBox.innerHTML = "";
+  (visionDraft.swap_options || []).forEach((o) => {
+    const idx = visionDraft.applied_labels.indexOf(o.label);
+    const active = idx !== -1;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs ${
+      active ? "border-rust bg-card text-ink" : "border-line bg-paper text-ink hover:border-rust"
+    }`;
+    btn.innerHTML = `<div><span class="text-[10px] font-bold uppercase tracking-wider text-rust">${active ? "Applied" : (o.tier || "Swap")}</span> <strong class="text-ink">${o.label}</strong><div class="text-muted">${o.detail}</div></div><span class="font-extrabold text-olive tabular-nums">-${o.saved_calories} kcal</span>`;
+    btn.onclick = () => {
+      if (active) {
+        visionDraft.applied_labels.splice(idx, 1);
+        visionDraft.ingredients = visionDraft.ingredients.filter((ing) => ing._swapLabel !== o.label);
+      } else {
+        visionDraft.applied_labels.push(o.label);
+        visionDraft.ingredients.push({
+          name: `Swap: ${o.label}`,
+          serving: "modifier",
+          qty: 1,
+          calories: -Math.abs(Number(o.saved_calories || 0)),
+          protein_g: Number(o.protein_delta_g || 0),
+          carbs_g: 0,
+          fat_g: 0,
+          _swapLabel: o.label,
+        });
+      }
+      renderVisionSwapButtons();
+      renderVisionIngredients();
+    };
+    optBox.appendChild(btn);
+  });
 }
 
 function addIngredientFromCatalog(item) {
@@ -589,7 +670,8 @@ function renderVisionIngredients() {
   let kcal = 0, p = 0, c = 0, f = 0;
 
   visionDraft.ingredients.forEach((ing, idx) => {
-    kcal += Math.round(ing.calories * ing.qty);
+    const lineKcal = Math.round(ing.calories * ing.qty);
+    kcal += lineKcal;
     p += ing.protein_g * ing.qty;
     c += ing.carbs_g * ing.qty;
     f += ing.fat_g * ing.qty;
@@ -599,9 +681,9 @@ function renderVisionIngredients() {
     row.innerHTML = `
       <div class="min-w-0 flex-1">
         <div class="truncate font-bold text-ink">${ing.name}</div>
-        <div class="text-muted tabular-nums">${ing.serving} · ${Math.round(ing.calories * ing.qty)} kcal</div>
+        <div class="text-muted tabular-nums">${ing.serving} · ${lineKcal} kcal</div>
       </div>
-      <input type="number" step="0.5" min="0" value="${ing.qty}"
+      <input type="number" step="0.5" value="${ing.qty}"
              class="w-16 rounded-lg border border-line bg-card px-2 py-1 text-center text-ink"
              onchange="visionDraft.ingredients[${idx}].qty = parseFloat(this.value || '0'); renderVisionIngredients();">
       <button type="button" class="font-bold text-red-400"
@@ -610,11 +692,14 @@ function renderVisionIngredients() {
     list.appendChild(row);
   });
 
+  kcal = Math.max(0, kcal);
+  p = Math.max(0, p);
   document.getElementById("vision-macros").textContent = `${p.toFixed(1)}g P · ${c.toFixed(0)}g C · ${f.toFixed(0)}g F`;
   document.getElementById("vision-total").textContent = `${kcal} kcal`;
 }
 
 async function lockVisionMeal() {
+  const firstQty = visionDraft.ingredients.length === 1 ? (visionDraft.ingredients[0].qty || 1) : 1;
   const res = await fetch("/log/custom", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -623,6 +708,7 @@ async function lockVisionMeal() {
       venue_name: document.getElementById("venue_name").value,
       mode: document.getElementById("vision-mode").value,
       meal_slot: currentSlot,
+      qty: firstQty,
       micro_swap: visionDraft.micro_swap,
       swap_options: visionDraft.swap_options,
       saved_calories_next_time: visionDraft.saved,
@@ -709,6 +795,55 @@ async function scanBarcodeFile(input) {
   else status.textContent = data.error || "No barcode detected.";
 }
 
+function renderBarcodeSwapButtons() {
+  const preview = document.getElementById("barcode-swap-preview");
+  preview.innerHTML = "";
+  if (!barcodeSwapOptions.length) {
+    preview.classList.add("hidden");
+    return;
+  }
+  document.getElementById("barcode-swap-options-json").value = JSON.stringify(barcodeSwapOptions);
+  barcodeSwapOptions.forEach((o) => {
+    const active = barcodeAppliedSwap && barcodeAppliedSwap.label === o.label;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left ${
+      active ? "border-rust bg-card text-ink" : "border-line bg-paper text-ink hover:border-rust"
+    }`;
+    btn.innerHTML = `<span><strong class="text-rust">[${active ? "Applied" : (o.tier || "Swap")}]</strong> ${o.label}</span><span class="font-bold text-olive tabular-nums">-${o.saved_calories} kcal</span>`;
+    btn.onclick = () => {
+      barcodeAppliedSwap = active ? null : o;
+      recalcBarcode();
+      renderBarcodeSwapButtons();
+    };
+    preview.appendChild(btn);
+  });
+  preview.classList.remove("hidden");
+}
+
+function recalcBarcode() {
+  if (!barcodeBase) return;
+  const servings = Math.max(0.5, parseFloat(document.getElementById("barcode-servings").value || "1"));
+  const saved = barcodeAppliedSwap ? Math.max(0, Number(barcodeAppliedSwap.saved_calories || 0)) : 0;
+  const deltaPro = barcodeAppliedSwap ? Number(barcodeAppliedSwap.protein_delta_g || 0) : 0;
+  const perServingCal = Math.max(0, Math.round((barcodeBase.calories * servings - saved) / servings));
+  const pro = Math.max(0, barcodeBase.protein_g * servings + deltaPro);
+
+  document.getElementById("barcode-cal").value = perServingCal;
+  document.getElementById("barcode-protein").value = pro.toFixed(1);
+
+  if (barcodeAppliedSwap) {
+    const label = `${barcodeBase.name} (${barcodeAppliedSwap.label})`;
+    document.getElementById("barcode-product-name").value = label;
+    document.getElementById("barcode-product-name-hidden").value = label;
+    document.getElementById("barcode-swap").value = barcodeAppliedSwap.detail || barcodeAppliedSwap.label;
+  } else {
+    document.getElementById("barcode-product-name").value = barcodeBase.name;
+    document.getElementById("barcode-product-name-hidden").value = barcodeBase.name;
+    document.getElementById("barcode-swap").value = barcodeBase.micro_swap || "";
+  }
+}
+
 async function lookupBarcodeCode(rawCode) {
   const code = String(rawCode || "").replace(/\D+/g, "");
   if (code.length < 6) return;
@@ -719,28 +854,16 @@ async function lookupBarcodeCode(rawCode) {
     const res = await fetch(`/api/barcode/lookup?code=${encodeURIComponent(code)}`);
     const data = await res.json();
     if (res.ok && data.found) {
-      document.getElementById("barcode-product-name").value = data.name || "";
-      document.getElementById("barcode-product-name-hidden").value = data.name || "";
-      document.getElementById("barcode-cal").value = data.calories ?? 160;
-      document.getElementById("barcode-protein").value = data.protein_g ?? 2.0;
-      document.getElementById("barcode-swap").value = data.micro_swap || "";
-      const opts = data.swap_options || [];
-      document.getElementById("barcode-swap-options-json").value = JSON.stringify(opts);
-
-      const preview = document.getElementById("barcode-swap-preview");
-      preview.innerHTML = "";
-      if (opts.length) {
-        opts.forEach((o) => {
-          const row = document.createElement("div");
-          row.className = "flex items-center justify-between gap-2 text-ink";
-          row.innerHTML = `<span><strong class="text-rust">[${o.tier || "Swap"}]</strong> ${o.label}</span><span class="font-bold text-olive tabular-nums">-${o.saved_calories} kcal</span>`;
-          preview.appendChild(row);
-        });
-        preview.classList.remove("hidden");
-      } else {
-        preview.classList.add("hidden");
-      }
-
+      barcodeBase = {
+        name: data.name || "",
+        calories: Number(data.calories ?? 160),
+        protein_g: Number(data.protein_g ?? 2.0),
+        micro_swap: data.micro_swap || "",
+      };
+      barcodeAppliedSwap = null;
+      barcodeSwapOptions = data.swap_options || [];
+      recalcBarcode();
+      renderBarcodeSwapButtons();
       status.textContent = `Matched: ${data.name} (${data.calories} kcal · ${data.serving || "1 serving"})`;
       return;
     }

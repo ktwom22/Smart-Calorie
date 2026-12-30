@@ -81,8 +81,8 @@ def _default_snack_swaps(name: str, calories: int, protein_g: float) -> list:
         },
         {
             "tier": "Smart Swap",
-            "label": "High-protein pairing",
-            "detail": "Split the bag and add Greek yogurt or jerky on the side",
+            "label": "Smaller portion",
+            "detail": "Split the serving and save the rest for later",
             "saved_calories": max(40, min(half_saved, 140)),
             "protein_delta_g": round(max(0.0, 12.0 - protein_g), 1),
         },
@@ -225,6 +225,20 @@ def api_foods_search():
         return jsonify({"items": [], "error": str(exc)}), 502
 
 
+@app.route("/api/foods/swaps", methods=["POST"])
+@login_required
+def api_foods_swaps():
+    payload = request.get_json(silent=True) or {}
+    name = (payload.get("name") or "").strip()
+    calories = max(0, int(payload.get("calories") or 0))
+    protein_g = max(0.0, float(payload.get("protein_g") or 0.0))
+    qty = max(0.5, float(payload.get("qty") or 1.0))
+    if not name or calories <= 0:
+        return jsonify({"options": []})
+    options = generate_item_swaps(name, calories, protein_g, qty=qty)
+    return jsonify({"options": options})
+
+
 @app.route("/api/foods/estimate", methods=["POST"])
 @login_required
 def api_foods_estimate():
@@ -317,7 +331,9 @@ def api_barcode_lookup():
                 display_name = f"{brand} {name}".strip() if brand and brand.lower() not in name.lower() else name
                 cal_int = max(0, int(round(float(kcal))))
                 pro_val = round(float(protein or 0.0), 1)
-                swaps = _default_snack_swaps(display_name, cal_int, pro_val)
+                swaps = generate_item_swaps(display_name, cal_int, pro_val, qty=1.0) or _default_snack_swaps(
+                    display_name, cal_int, pro_val
+                )
                 return jsonify({
                     "found": True,
                     "code": code,
@@ -427,7 +443,7 @@ def log_custom():
     total_cal = 0
     total_protein = 0.0
     for ing in items:
-        qty = max(0.0, float(ing.get("qty", 1.0)))
+        qty = float(ing.get("qty", 1.0))
         total_cal += round(float(ing.get("calories", 0)) * qty)
         total_protein += float(ing.get("protein_g", 0.0)) * qty
 
@@ -435,9 +451,14 @@ def log_custom():
         total_cal = max(0, int(payload.get("calories") or 0))
         total_protein = max(0.0, float(payload.get("protein_g") or 0.0))
 
+    first_qty = (
+        float(items[0].get("qty", 1.0))
+        if len(items) == 1
+        else max(1.0, float(payload.get("qty", 1.0) or 1.0))
+    )
     opts = _parse_swap_options(swap_options_json)
     if not opts and total_cal > 0:
-        opts = generate_item_swaps(title, total_cal, round(total_protein, 1))
+        opts = generate_item_swaps(title, total_cal, round(total_protein, 1), qty=first_qty)
         swap_options_json = json.dumps(opts)
         if opts and not micro_swap:
             micro_swap = opts[0].get("detail", "")

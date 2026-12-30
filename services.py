@@ -5,6 +5,7 @@ import json
 import os
 import re
 import time
+from collections import defaultdict
 from typing import Any
 
 import requests
@@ -37,6 +38,15 @@ GENERIC_DISTRIBUTORS = {
     "sysco",
     "us foods",
 }
+
+ADD_ON_KEYWORDS = (
+    "pair with",
+    "greek yogurt",
+    "add ",
+    "with yogurt",
+    "with berries",
+    "side of",
+)
 
 
 class IngredientItem(BaseModel):
@@ -87,6 +97,16 @@ class ItemSwapsResponse(BaseModel):
     options: list[SwapOption]
 
 
+class DownstreamSwap(BaseModel):
+    trigger_food: str
+    anchor_comparison: str
+    suggested_addition: str
+    added_calories: int = Field(ge=0)
+    avoided_snack_calories: int = Field(ge=0)
+    net_saved_calories: int
+    evidence: str
+
+
 class WeeklyRecap(BaseModel):
     headline: str
     total_calories: int
@@ -95,6 +115,7 @@ class WeeklyRecap(BaseModel):
     total_saved_calories: int
     wins: list[str]
     watchouts: list[str]
+    downstream_swaps: list[DownstreamSwap] = Field(default_factory=list)
     next_week_focus: str
 
 
@@ -171,9 +192,14 @@ def _clean_serving(size: float | None, unit: str) -> str:
     return f"{size:g} {u}"
 
 
-def generate_item_swaps(name: str, calories: int, protein_g: float) -> list[dict[str, Any]]:
-    """Generate food-specific swap options when locking an entry."""
-    if not os.getenv("OPENAI_API_KEY", "").strip():
+def generate_item_swaps(
+    name: str,
+    calories: int,
+    protein_g: float,
+    qty: float = 1.0,
+) -> list[dict[str, Any]]:
+    """Generate strictly honest, quantity-aware direct calorie cuts for one item."""
+    if not os.getenv("OPENAI_API_KEY", "").strip() or calories <= 0:
         return []
     try:
         client = _client()
@@ -183,16 +209,18 @@ def generate_item_swaps(name: str, calories: int, protein_g: float) -> list[dict
                 {
                     "role": "system",
                     "content": (
-                        "You are an athletic nutrition coach. Given ONE specific food or drink, "
-                        "return exactly 2 realistic, specific swap options for next time. "
-                        "NEVER give generic advice like 'swap heavy sides' or 'log 0.75x'. "
-                        "Reference the actual food (e.g., for Toaster Strudel: 'Skip the icing packet' "
-                        "or '1 pastry + Greek yogurt'; for Wings: 'Grilled tenders with buffalo on the side')."
+                        "You are a strict nutrition coach. Return up to 2 direct swap options "
+                        "for NEXT time that genuinely REDUCE calories on this exact item.\n"
+                        "Rules:\n"
+                        "1. Respect qty: if qty <= 1, NEVER suggest '1 piece' or a smaller count as a cut.\n"
+                        "2. Every option must be a real calorie cut (skip icing/glaze/sauce, or lower-cal substitute).\n"
+                        "3. NEVER claim adding food (like Greek yogurt, berries, or pairings) saves calories.\n"
+                        "4. saved_calories must be > 0 and strictly less than calories."
                     ),
                 },
                 {
                     "role": "user",
-                    "content": f"Food: {name} | {calories} kcal | {protein_g}g protein",
+                    "content": f"Food: {name} | qty: {qty:g} | {calories} kcal | {protein_g}g protein",
                 },
             ],
             text={
@@ -232,7 +260,20 @@ def generate_item_swaps(name: str, calories: int, protein_g: float) -> list[dict
             },
         )
         parsed = ItemSwapsResponse.model_validate(json.loads(resp.output_text))
-        return [opt.model_dump() for opt in parsed.options[:2]]
+        cleaned: list[dict[str, Any]] = []
+        for opt in parsed.options[:2]:
+            saved = int(opt.saved_calories)
+            combined_text = f"{opt.label} {opt.detail}".lower()
+            if saved <= 0 or saved >= calories:
+                continue
+            if any(k in combined_text for k in ADD_ON_KEYWORDS):
+                continue
+            if qty <= 1.0 and re.search(
+                r"\b(1|one)\s+(piece|pastry|strudel|cookie|slice)\b", combined_text
+            ):
+                continue
+            cleaned.append(opt.model_dump())
+        return cleaned
     except Exception:
         return []
 
@@ -587,6 +628,36 @@ def analyze_meal_image(
     return VisionAnalysis.model_validate(json.loads(response.output_text))
 
 
+def _summarize_day_chains(entries: list[Any]) -> list[dict[str, Any]]:
+    by_day: dict[str, list[Any]] = defaultdict(list)
+    for e in entries:
+        ts = str(getattr(e, "created_at", "") or "")
+        day = ts[:10] or "unknown"
+        by_day[day].append(e)
+
+    chains: list[dict[str, Any]] = []
+    for day, day_entries in sorted(by_day.items()):
+        breakfasts = [
+            getattr(e, "name", "")
+            for e in day_entries
+            if (getattr(e, "meal_slot", "") or "").lower() == "breakfast"
+        ]
+        snack_kcal = sum(
+            int(getattr(e, "calories", 0) or 0)
+            for e in day_entries
+            if (getattr(e, "meal_slot", "") or "").lower() == "snacks"
+            or getattr(e, "mode", "") == "snack"
+        )
+        chains.append(
+            {
+                "day": day,
+                "breakfasts": breakfasts,
+                "snack_calories": snack_kcal,
+            }
+        )
+    return chains
+
+
 def generate_weekly_recap(entries: list[Any], profile: UserProfile) -> WeeklyRecap:
     total_cal = sum(getattr(e, "calories", 0) for e in entries)
     total_protein = round(sum(getattr(e, "protein_g", 0.0) for e in entries), 1)
@@ -602,19 +673,22 @@ def generate_weekly_recap(entries: list[Any], profile: UserProfile) -> WeeklyRec
             total_saved_calories=total_saved,
             wins=["Consistent logging keeps daily totals honest." if entries else "Start with one locked meal today."],
             watchouts=["Watch liquid calories and unmeasured sauces."],
+            downstream_swaps=[],
             next_week_focus="Hit protein anchor first, then apply one swap on your highest-calorie meal.",
         )
 
     compact_entries = [
         {
+            "day": str(getattr(e, "created_at", "") or "")[:10],
             "name": getattr(e, "name", ""),
             "slot": getattr(e, "meal_slot", ""),
             "calories": getattr(e, "calories", 0),
             "protein_g": getattr(e, "protein_g", 0.0),
             "saved_next": getattr(e, "saved_calories_next_time", 0),
         }
-        for e in entries[:40]
+        for e in entries[:60]
     ]
+    chains = _summarize_day_chains(entries)
 
     client = _client()
     response = client.responses.create(
@@ -622,13 +696,19 @@ def generate_weekly_recap(entries: list[Any], profile: UserProfile) -> WeeklyRec
         input=[
             {
                 "role": "system",
-                "content": "Summarize a 7-day nutrition ledger into concise, actionable wins, watchouts, and one focus.",
+                "content": (
+                    "Summarize a 7-day nutrition ledger into concise wins, watchouts, one focus, "
+                    "and optional downstream_swaps. Only include a downstream_swap when day chains "
+                    "show a repeated trigger breakfast correlated with higher snack calories than an "
+                    "anchor breakfast. Compute net_saved_calories = avoided_snack_calories - added_calories."
+                ),
             },
             {
                 "role": "user",
                 "content": (
                     f"Goal pace: {profile.goal_pace_lb_week} lb/wk. "
-                    f"Totals: {total_cal} kcal, {total_protein}g protein, {total_saved} kcal swap upside. "
+                    f"Totals: {total_cal} kcal, {total_protein}g protein, {total_saved} kcal direct swap upside. "
+                    f"Day chains: {json.dumps(chains)}. "
                     f"Entries: {json.dumps(compact_entries)}"
                 ),
             },
@@ -649,6 +729,31 @@ def generate_weekly_recap(entries: list[Any], profile: UserProfile) -> WeeklyRec
                         "total_saved_calories": {"type": "integer"},
                         "wins": {"type": "array", "items": {"type": "string"}},
                         "watchouts": {"type": "array", "items": {"type": "string"}},
+                        "downstream_swaps": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "properties": {
+                                    "trigger_food": {"type": "string"},
+                                    "anchor_comparison": {"type": "string"},
+                                    "suggested_addition": {"type": "string"},
+                                    "added_calories": {"type": "integer"},
+                                    "avoided_snack_calories": {"type": "integer"},
+                                    "net_saved_calories": {"type": "integer"},
+                                    "evidence": {"type": "string"},
+                                },
+                                "required": [
+                                    "trigger_food",
+                                    "anchor_comparison",
+                                    "suggested_addition",
+                                    "added_calories",
+                                    "avoided_snack_calories",
+                                    "net_saved_calories",
+                                    "evidence",
+                                ],
+                            },
+                        },
                         "next_week_focus": {"type": "string"},
                     },
                     "required": [
@@ -659,13 +764,17 @@ def generate_weekly_recap(entries: list[Any], profile: UserProfile) -> WeeklyRec
                         "total_saved_calories",
                         "wins",
                         "watchouts",
+                        "downstream_swaps",
                         "next_week_focus",
                     ],
                 },
             }
         },
     )
-    return WeeklyRecap.model_validate(json.loads(response.output_text))
+    recap = WeeklyRecap.model_validate(json.loads(response.output_text))
+    for ds in recap.downstream_swaps:
+        ds.net_saved_calories = ds.avoided_snack_calories - ds.added_calories
+    return recap
 
 
 def nearby_restaurants(lat: float, lng: float) -> list[dict[str, str]]:
