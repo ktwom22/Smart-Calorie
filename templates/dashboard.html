@@ -182,7 +182,7 @@
 
     <!-- 4 quick tiles -->
     <div class="mt-4 grid grid-cols-4 gap-2 text-center text-xs font-bold uppercase tracking-wider">
-      <button type="button" onclick="switchTab('manual')" class="rounded-xl border border-line bg-card p-3 text-ink hover:border-rust">AI Search</button>
+      <button type="button" onclick="switchTab('manual')" class="rounded-xl border border-line bg-card p-3 text-ink hover:border-rust">Food Search</button>
       <button type="button" onclick="switchTab('vision')" class="rounded-xl border border-line bg-card p-3 text-ink hover:border-rust">Meal scan</button>
       <button type="button" onclick="switchTab('snack')" class="rounded-xl border border-line bg-card p-3 text-ink hover:border-rust">Barcode</button>
       <button type="button" onclick="switchTab('quick')" class="rounded-xl border border-line bg-card p-3 text-ink hover:border-rust">Quick add</button>
@@ -190,14 +190,14 @@
 
     <div id="venue-list" class="mt-2.5 flex flex-wrap gap-1.5"></div>
 
-    <!-- 1. Predictive AI Free-Type Manual Add -->
+    <!-- 1. Fast Predictive Food Search + Manual Add -->
     <div id="tab-manual" class="mt-4 space-y-3 rounded-2xl border border-line bg-card p-4">
       <label class="block text-[11px] font-bold uppercase tracking-widest text-muted">
-        AI Predictive Food / Drink Search
+        Fast Food / Drink Search (DB + AI Fallback)
       </label>
       <input id="manual-search" type="text" autocomplete="off"
              oninput="runPredictiveSearch(this.value, 'manual-results', 'manual-search-status', selectManualFood)"
-             placeholder="Type sam adams, burrito, jersey mike, wings..."
+             placeholder="Type 3+ chars: sam adams, burrito, jersey mike, wings..."
              class="w-full rounded-xl border border-line bg-paper px-3.5 py-2.5 text-sm text-ink focus:border-rust focus:outline-none">
       <div id="manual-search-status" class="text-xs text-muted"></div>
       <div id="manual-results" class="divide-y divide-line rounded-xl border border-line bg-paper"></div>
@@ -267,11 +267,11 @@
         <div id="vision-ingredients" class="space-y-2"></div>
 
         <div class="rounded-xl border border-line bg-paper p-3">
-          <div class="text-[11px] font-bold uppercase tracking-widest text-muted">Add Missing Ingredient (AI Predictive)</div>
+          <div class="text-[11px] font-bold uppercase tracking-widest text-muted">Add Missing Ingredient</div>
           <div class="mt-1.5 flex gap-2">
             <input id="ing-search" type="text" autocomplete="off"
                    oninput="runPredictiveSearch(this.value, 'ing-results', 'ing-search-status', addIngredientFromCatalog)"
-                   placeholder="Type ingredient to add..."
+                   placeholder="Type 3+ chars to search..."
                    class="w-full rounded-lg border border-line bg-card px-3 py-2 text-sm text-ink">
             <button type="button" onclick="estimateTypedIngredient()"
                     class="shrink-0 rounded-lg border border-line bg-card px-3 py-2 text-xs font-bold uppercase tracking-wider text-ink hover:border-rust">
@@ -375,6 +375,7 @@
 let html5QrScanner = null;
 let barcodeBusy = false;
 let searchTimer = null;
+let searchController = null;
 let manualBase = null;
 let currentSlot = "Breakfast";
 let visionDraft = { title: "", ingredients: [], micro_swap: "", saved: 0, swap_options: [] };
@@ -405,18 +406,28 @@ function switchTab(name) {
 
 function runPredictiveSearch(query, boxId, statusId, onPick) {
   clearTimeout(searchTimer);
+  if (searchController) {
+    searchController.abort();
+    searchController = null;
+  }
+
   const box = document.getElementById(boxId);
   const status = document.getElementById(statusId);
   const q = (query || "").trim();
-  if (q.length < 2) {
+
+  if (q.length < 3) {
     box.innerHTML = "";
-    if (status) status.textContent = "";
+    if (status) status.textContent = q.length ? "Type at least 3 characters..." : "";
     return;
   }
-  if (status) status.textContent = "Searching with AI...";
+
+  if (status) status.textContent = "Searching...";
   searchTimer = setTimeout(async () => {
+    searchController = new AbortController();
     try {
-      const res = await fetch(`/api/foods/search?q=${encodeURIComponent(q)}`);
+      const res = await fetch(`/api/foods/search?q=${encodeURIComponent(q)}`, {
+        signal: searchController.signal,
+      });
       const data = await res.json();
       box.innerHTML = "";
       if (!res.ok) {
@@ -425,7 +436,7 @@ function runPredictiveSearch(query, boxId, statusId, onPick) {
       }
       const items = data.items || [];
       if (!items.length) {
-        if (status) status.textContent = "No AI matches—enter details manually or click Estimate.";
+        if (status) status.textContent = "No matches—enter details manually or click Estimate.";
         return;
       }
       if (status) status.textContent = "";
@@ -437,10 +448,12 @@ function runPredictiveSearch(query, boxId, statusId, onPick) {
         btn.onclick = () => { onPick(item); box.innerHTML = ""; };
         box.appendChild(btn);
       });
-    } catch (_) {
-      if (status) status.textContent = "Search error—enter manually below.";
+    } catch (err) {
+      if (err.name !== "AbortError" && status) {
+        status.textContent = "Search error—enter manually below.";
+      }
     }
-  }, 350);
+  }, 500);
 }
 
 function selectManualFood(item) {
