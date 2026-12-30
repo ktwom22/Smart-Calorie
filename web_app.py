@@ -27,7 +27,13 @@ from models import (
     save_profile,
     undo_last_water_log,
 )
-from services import analyze_meal_image, generate_weekly_recap, nearby_restaurants, search_food_catalog
+from services import (
+    analyze_meal_image,
+    generate_item_swaps,
+    generate_weekly_recap,
+    nearby_restaurants,
+    search_food_catalog,
+)
 
 load_dotenv()
 
@@ -413,16 +419,10 @@ def log_custom():
     saved_next = int(payload.get("saved_calories_next_time") or 0)
 
     raw_options = payload.get("swap_options_json") or payload.get("swap_options") or "[]"
-    if isinstance(raw_options, str):
-        swap_options_json = raw_options or "[]"
-    else:
-        swap_options_json = json.dumps(raw_options)
+    swap_options_json = raw_options if isinstance(raw_options, str) else json.dumps(raw_options)
 
     raw_items = payload.get("ingredients")
-    if isinstance(raw_items, str):
-        items = json.loads(raw_items or "[]")
-    else:
-        items = raw_items or []
+    items = json.loads(raw_items or "[]") if isinstance(raw_items, str) else (raw_items or [])
 
     total_cal = 0
     total_protein = 0.0
@@ -434,6 +434,15 @@ def log_custom():
     if not items:
         total_cal = max(0, int(payload.get("calories") or 0))
         total_protein = max(0.0, float(payload.get("protein_g") or 0.0))
+
+    opts = _parse_swap_options(swap_options_json)
+    if not opts and total_cal > 0:
+        opts = generate_item_swaps(title, total_cal, round(total_protein, 1))
+        swap_options_json = json.dumps(opts)
+        if opts and not micro_swap:
+            micro_swap = opts[0].get("detail", "")
+        if opts and not saved_next:
+            saved_next = max(int(o.get("saved_calories") or 0) for o in opts)
 
     entry = LoggedEntry(
         entry_id=str(uuid4()),
@@ -451,7 +460,7 @@ def log_custom():
     add_meal_entry(current_user.user_id, entry)
     if request.is_json:
         return jsonify({"ok": True, "calories": entry.calories, "redirect": url_for("dashboard")})
-    flash(f"Logged {entry.name} ({entry.calories} kcal, locked).", "ok")
+    flash(f"Logged {entry.name} ({entry.calories} kcal, finalized).", "ok")
     return redirect(url_for("dashboard"))
 
 
@@ -501,7 +510,7 @@ def log_snack():
         locked_at_log=True,
     )
     add_meal_entry(current_user.user_id, entry)
-    flash(f"Logged {entry.name} ({entry.calories} kcal, locked).", "ok")
+    flash(f"Logged {entry.name} ({entry.calories} kcal, finalized).", "ok")
     return redirect(url_for("dashboard"))
 
 

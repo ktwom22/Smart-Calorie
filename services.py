@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import time
 from typing import Any
 
@@ -14,6 +15,28 @@ from models import UserProfile
 
 CACHE_TTL_SECONDS = 60 * 60 * 24
 _FOOD_SEARCH_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+
+UNIT_MAP = {
+    "grm": "g",
+    "gram": "g",
+    "grams": "g",
+    "mlt": "ml",
+    "oz": "oz",
+    "onz": "oz",
+    "fl oz": "fl oz",
+    "cup": "cup",
+    "tbsp": "tbsp",
+    "tsp": "tsp",
+}
+
+GENERIC_DISTRIBUTORS = {
+    "supervalu",
+    "kroger",
+    "walmart",
+    "target",
+    "sysco",
+    "us foods",
+}
 
 
 class IngredientItem(BaseModel):
@@ -58,6 +81,10 @@ class FoodCatalogItem(BaseModel):
 
 class FoodCatalogResponse(BaseModel):
     items: list[FoodCatalogItem]
+
+
+class ItemSwapsResponse(BaseModel):
+    options: list[SwapOption]
 
 
 class WeeklyRecap(BaseModel):
@@ -108,24 +135,106 @@ def _vision_model() -> str:
     return os.getenv("OPENAI_VISION_MODEL", "").strip() or "gpt-4o-mini"
 
 
-def _build_default_swaps(name: str, calories: int) -> list[dict[str, Any]]:
-    half_saved = max(15, min(120, calories // 2)) if calories > 0 else 40
-    return [
-        {
-            "tier": "Keep Anchor",
-            "label": "Smaller portion",
-            "detail": f"Log 0.75x of {name} or split leftovers",
-            "saved_calories": max(15, min(80, calories // 4)),
-            "protein_delta_g": 0.0,
-        },
-        {
-            "tier": "Smart Swap",
-            "label": "Higher-protein or lighter pairing",
-            "detail": "Add lean protein or swap heavy sides/sauces",
-            "saved_calories": half_saved,
-            "protein_delta_g": 8.0,
-        },
-    ]
+def _clean_food_name(raw_name: str, raw_brand: str = "") -> str:
+    name = (raw_name or "").strip()
+    if "," in name and name.isupper():
+        parts = [p.strip().title() for p in name.split(",") if p.strip()]
+        name = f"{parts[1]} {parts[0]}" if len(parts) == 2 else " ".join(parts)
+    elif name.isupper():
+        name = name.title()
+
+    brand = (raw_brand or "").strip()
+    if brand:
+        brand = re.sub(
+            r",?\s*\b(inc|llc|ltd|corp|corporation|co|company)\b\.?",
+            "",
+            brand,
+            flags=re.I,
+        ).strip()
+        if brand.isupper():
+            brand = brand.title()
+        if (
+            brand
+            and brand.lower() not in name.lower()
+            and len(brand.split()) <= 2
+            and brand.lower() not in GENERIC_DISTRIBUTORS
+        ):
+            name = f"{brand} {name}"
+
+    return " ".join(name.split())
+
+
+def _clean_serving(size: float | None, unit: str) -> str:
+    if not size:
+        return "1 serving"
+    u = UNIT_MAP.get((unit or "g").strip().lower(), (unit or "g").strip().lower())
+    return f"{size:g} {u}"
+
+
+def generate_item_swaps(name: str, calories: int, protein_g: float) -> list[dict[str, Any]]:
+    """Generate food-specific swap options when locking an entry."""
+    if not os.getenv("OPENAI_API_KEY", "").strip():
+        return []
+    try:
+        client = _client()
+        resp = client.responses.create(
+            model=_text_model(),
+            input=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are an athletic nutrition coach. Given ONE specific food or drink, "
+                        "return exactly 2 realistic, specific swap options for next time. "
+                        "NEVER give generic advice like 'swap heavy sides' or 'log 0.75x'. "
+                        "Reference the actual food (e.g., for Toaster Strudel: 'Skip the icing packet' "
+                        "or '1 pastry + Greek yogurt'; for Wings: 'Grilled tenders with buffalo on the side')."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": f"Food: {name} | {calories} kcal | {protein_g}g protein",
+                },
+            ],
+            text={
+                "format": {
+                    "type": "json_schema",
+                    "name": "item_swaps",
+                    "strict": True,
+                    "schema": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "options": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "additionalProperties": False,
+                                    "properties": {
+                                        "tier": {"type": "string"},
+                                        "label": {"type": "string"},
+                                        "detail": {"type": "string"},
+                                        "saved_calories": {"type": "integer"},
+                                        "protein_delta_g": {"type": "number"},
+                                    },
+                                    "required": [
+                                        "tier",
+                                        "label",
+                                        "detail",
+                                        "saved_calories",
+                                        "protein_delta_g",
+                                    ],
+                                },
+                            }
+                        },
+                        "required": ["options"],
+                    },
+                }
+            },
+        )
+        parsed = ItemSwapsResponse.model_validate(json.loads(resp.output_text))
+        return [opt.model_dump() for opt in parsed.options[:2]]
+    except Exception:
+        return []
 
 
 def _search_openfoodfacts(query: str, limit: int) -> list[dict[str, Any]]:
@@ -152,7 +261,7 @@ def _search_openfoodfacts(query: str, limit: int) -> list[dict[str, Any]]:
         if not raw_name:
             continue
         brand = (p.get("brands") or "").split(",")[0].strip()
-        name = f"{brand} {raw_name}".strip() if brand and brand.lower() not in raw_name.lower() else raw_name
+        name = _clean_food_name(raw_name, brand)
         key = name.lower()
         if key in seen:
             continue
@@ -175,7 +284,6 @@ def _search_openfoodfacts(query: str, limit: int) -> list[dict[str, Any]]:
             continue
 
         cal_int = max(0, int(round(float(kcal))))
-        swaps = _build_default_swaps(name, cal_int)
         seen.add(key)
         items.append(
             {
@@ -185,9 +293,9 @@ def _search_openfoodfacts(query: str, limit: int) -> list[dict[str, Any]]:
                 "protein_g": round(float(protein or 0.0), 1),
                 "carbs_g": round(float(carbs or 0.0), 1),
                 "fat_g": round(float(fat or 0.0), 1),
-                "micro_swap": swaps[0]["detail"],
-                "saved_calories_next_time": max((s["saved_calories"] for s in swaps), default=0),
-                "swap_options": swaps,
+                "micro_swap": "",
+                "saved_calories_next_time": 0,
+                "swap_options": [],
             }
         )
         if len(items) >= limit:
@@ -211,11 +319,9 @@ def _search_usda(query: str, limit: int) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
 
     for f in foods:
-        name = (f.get("description") or "").strip()
-        brand = (f.get("brandOwner") or "").strip()
-        if not name:
+        display_name = _clean_food_name(f.get("description") or "", f.get("brandOwner") or "")
+        if not display_name:
             continue
-        display_name = f"{brand} · {name}" if brand and brand.lower() not in name.lower() else name
 
         kcal = 0.0
         protein = 0.0
@@ -233,11 +339,8 @@ def _search_usda(query: str, limit: int) -> list[dict[str, Any]]:
             elif num == "204":
                 fat = val
 
-        serving_size = f.get("servingSize")
-        serving_unit = (f.get("servingSizeUnit") or "g").strip()
-        serving = f"{serving_size:g} {serving_unit}" if serving_size else "100g"
+        serving = _clean_serving(f.get("servingSize"), f.get("servingSizeUnit") or "g")
         cal_int = max(0, int(round(kcal)))
-        swaps = _build_default_swaps(display_name, cal_int)
         items.append(
             {
                 "name": display_name,
@@ -246,9 +349,9 @@ def _search_usda(query: str, limit: int) -> list[dict[str, Any]]:
                 "protein_g": round(protein, 1),
                 "carbs_g": round(carbs, 1),
                 "fat_g": round(fat, 1),
-                "micro_swap": swaps[0]["detail"],
-                "saved_calories_next_time": max((s["saved_calories"] for s in swaps), default=0),
-                "swap_options": swaps,
+                "micro_swap": "",
+                "saved_calories_next_time": 0,
+                "swap_options": [],
             }
         )
 
@@ -260,7 +363,7 @@ def search_food_catalog(query: str, limit: int = 8) -> list[dict[str, Any]]:
     if len(cleaned) < 2:
         return []
 
-    cache_key = f"v2:{limit}:{cleaned}"
+    cache_key = f"v3:{limit}:{cleaned}"
     cached = _get_cached_food_search(cache_key)
     if cached is not None:
         return cached[:limit]
@@ -291,7 +394,7 @@ def search_food_catalog(query: str, limit: int = 8) -> list[dict[str, Any]]:
                     "role": "system",
                     "content": (
                         "Return up to 6 concise, realistic food/drink/restaurant matches for the query. "
-                        "Keep swap_options to 1 short item max so latency stays low."
+                        "Use clean title case names and standard units (g, oz, cup)."
                     ),
                 },
                 {"role": "user", "content": f"Query: {cleaned}"},
@@ -497,7 +600,7 @@ def generate_weekly_recap(entries: list[Any], profile: UserProfile) -> WeeklyRec
             avg_daily_calories=avg_daily,
             total_protein_g=total_protein,
             total_saved_calories=total_saved,
-            wins=["Immutable logging keeps daily totals honest." if entries else "Start with one locked meal today."],
+            wins=["Consistent logging keeps daily totals honest." if entries else "Start with one locked meal today."],
             watchouts=["Watch liquid calories and unmeasured sauces."],
             next_week_focus="Hit protein anchor first, then apply one swap on your highest-calorie meal.",
         )
