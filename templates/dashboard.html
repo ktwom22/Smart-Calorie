@@ -318,9 +318,7 @@
         Back
       </button>
       <span id="logger-slot-label" class="font-display text-2xl font-extrabold uppercase tracking-wider text-ink">Breakfast</span>
-      <button type="button" onclick="detectVenue()" class="rounded-lg border border-line bg-card px-3 py-1.5 text-xs font-bold uppercase tracking-wider">
-        GPS Venue
-      </button>
+      <span class="w-12"></span>
     </div>
 
     <!-- 3 quick tiles -->
@@ -329,8 +327,6 @@
       <button type="button" onclick="switchTab('vision')" class="rounded-xl border border-line bg-card p-2.5 text-ink hover:border-rust">Meal scan</button>
       <button type="button" onclick="switchTab('recents')" class="rounded-xl border border-line bg-card p-2.5 text-ink hover:border-rust">Recents</button>
     </div>
-
-    <div id="venue-list" class="mt-2 flex flex-wrap gap-1.5"></div>
 
     <!-- 1. Clean Predictive Food Search + Quick Dump + Contained Component Builder -->
     <div id="tab-manual" class="mt-3 space-y-2.5 rounded-2xl border border-line bg-card p-4">
@@ -1523,27 +1519,6 @@ async function lockVisionMeal() {
   });
   const data = await res.json();
   if (res.ok && data.redirect) window.location.href = data.redirect;
-}
-
-async function detectVenue() {
-  const box = document.getElementById("venue-list");
-  if (!navigator.geolocation) return;
-  navigator.geolocation.getCurrentPosition(async (pos) => {
-    const res = await fetch(`/api/places?lat=${pos.coords.latitude}&lng=${pos.coords.longitude}`);
-    const data = await res.json();
-    box.innerHTML = "";
-    (data.places || []).forEach((p) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.textContent = p.name;
-      btn.className = "rounded-lg border border-rust bg-card px-3 py-1 text-xs font-bold text-rust";
-      btn.onclick = () => {
-        document.getElementById("venue_name").value = p.name;
-        document.getElementById("manual-venue").value = p.name;
-      };
-      box.appendChild(btn);
-    });
-  });
 }
 </script>
 {% endblock %}

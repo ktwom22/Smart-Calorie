@@ -325,21 +325,6 @@ def onboarding():
     return render_template("onboarding.html", profile=profile)
 
 
-@app.route("/api/places")
-@login_required
-def api_places():
-    try:
-        lat = float(request.args.get("lat", ""))
-        lng = float(request.args.get("lng", ""))
-    except ValueError:
-        return jsonify({"places": [], "error": "Invalid lat/lng"}), 400
-
-    try:
-        return jsonify({"places": nearby_restaurants(lat, lng)})
-    except Exception as exc:
-        app.logger.error("Places lookup failed: %s", exc)
-        return jsonify({"places": [], "error": str(exc)}), 502
-
 
 @app.route("/api/foods/search")
 @login_required
