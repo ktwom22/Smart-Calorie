@@ -447,7 +447,7 @@
       </form>
     </div>
 
-    <!-- 2. Photo Scan (Resilient Analyzing Card + Retry/Manual Fallback) -->
+    <!-- 2. Photo Scan (Resilient Analyzing Card + Box/Serving Calibration + Retry/Manual Fallback) -->
     <div id="tab-vision" class="mt-3 hidden space-y-3 rounded-2xl border border-line bg-card p-4">
       <div class="grid grid-cols-2 gap-2">
         <select id="vision-mode" class="rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink">
@@ -508,6 +508,43 @@
           </div>
         </div>
 
+        <!-- Box / Serving Size Calibration -->
+        <div class="space-y-2 rounded-2xl border border-rust/40 bg-paper p-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-[10px] font-bold uppercase tracking-widest text-rust">Box Label Calibration</span>
+            <div class="flex flex-wrap gap-1">
+              <button type="button" onclick="applyVisionServingPreset(0.25, '1/4 pizza')" class="rounded border border-line bg-card px-2 py-0.5 text-[10px] font-bold text-ink hover:border-rust">1/4</button>
+              <button type="button" onclick="applyVisionServingPreset(0.5, '1/2 pizza')" class="rounded border border-line bg-card px-2 py-0.5 text-[10px] font-bold text-ink hover:border-rust">1/2</button>
+              <button type="button" onclick="applyVisionServingPreset(1, '1 serving')" class="rounded border border-line bg-card px-2 py-0.5 text-[10px] font-bold text-ink hover:border-rust">1×</button>
+              <button type="button" onclick="resetVisionCalibration()" class="rounded border border-line bg-card px-2 py-0.5 text-[10px] text-muted hover:text-ink">Reset AI</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 text-xs">
+            <label class="space-y-1">
+              <span class="text-[10px] text-muted">kcal / serving</span>
+              <input id="vision-box-kcal" type="number" min="0" placeholder="e.g. 290"
+                     oninput="calibrateVisionFromBox()"
+                     class="w-full rounded-lg border border-line bg-card px-2.5 py-1.5 text-xs text-ink tabular-nums">
+            </label>
+            <label class="space-y-1">
+              <span class="text-[10px] text-muted">Servings eaten</span>
+              <input id="vision-box-servings" type="number" step="0.25" min="0.25" value="1"
+                     oninput="calibrateVisionFromBox()"
+                     class="w-full rounded-lg border border-line bg-card px-2.5 py-1.5 text-xs text-ink tabular-nums">
+            </label>
+            <label class="space-y-1">
+              <span class="text-[10px] text-muted">Exact total kcal</span>
+              <input id="vision-override-total" type="number" min="0" placeholder="auto"
+                     oninput="applyVisionOverrideTotal(this.value)"
+                     class="w-full rounded-lg border border-line bg-card px-2.5 py-1.5 text-xs text-ink tabular-nums">
+            </label>
+          </div>
+          <div id="vision-calibration-note" class="text-[11px] text-muted tabular-nums">
+            Tip: Enter box kcal per serving (e.g. 290) and servings eaten (e.g. 0.5 or 2) to rescale macros.
+          </div>
+        </div>
+
         <div class="grid grid-cols-4 gap-1.5 text-center">
           <div class="rounded-xl border border-line bg-paper px-2 py-2">
             <div class="text-[10px] uppercase tracking-wider text-muted">Calories</div>
@@ -561,7 +598,7 @@
             <div class="mt-1.5 flex gap-2">
               <input id="ing-search" type="text" autocomplete="off"
                      oninput="runPredictiveSearch(this.value, 'ing-results', 'ing-search-status', addIngredientFromCatalog)"
-                     placeholder="Type 3+ chars to search…"
+                     placeholder="Type 2+ chars to search…"
                      class="w-full rounded-lg border border-line bg-paper px-3 py-1.5 text-xs text-ink">
               <button type="button" onclick="estimateTypedIngredient()"
                       class="shrink-0 rounded-lg border border-line bg-paper px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-ink hover:border-rust">
@@ -673,7 +710,17 @@ let compositeMealName = "";
 let compositeItems = [];
 let builderSeq = 0;
 let currentSlot = "Breakfast";
-let visionDraft = { title: "", mealQty: 1, ingredients: [], micro_swap: "", saved: 0, swap_options: [], applied_labels: [] };
+let visionDraft = {
+  title: "",
+  mealQty: 1,
+  ingredients: [],
+  rawIngredients: [],
+  micro_swap: "",
+  saved: 0,
+  swap_options: [],
+  applied_labels: [],
+  overrideTotalKcal: null,
+};
 
 const COMPOSITE_KEYWORDS = [
   "burrito", "bowl", "taco", "quesadilla", "sandwich", "sub", "wrap", "salad", "omelet", "omelette", "poke", "nachos", "parm", "parmesan"
@@ -1133,19 +1180,25 @@ function onVisionFilePicked(input) {
 
 function openVisionManualFallback() {
   const fallbackName = (selectedVisionFile?.name || "Scanned Meal").replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ");
+  const baseIngs = [{ name: fallbackName, serving: "1 serving", qty: 1, calories: 290, protein_g: 13, carbs_g: 26, fat_g: 15 }];
   visionDraft = {
     title: fallbackName,
     mealQty: 1,
-    ingredients: [{ name: fallbackName, serving: "1 plate", qty: 1, calories: 450, protein_g: 25, carbs_g: 40, fat_g: 18 }],
+    ingredients: baseIngs.map((i) => ({ ...i })),
+    rawIngredients: baseIngs.map((i) => ({ ...i })),
     micro_swap: "",
     saved: 0,
     swap_options: [],
     applied_labels: [],
+    overrideTotalKcal: null,
   };
   document.getElementById("vision-analyzing-title").textContent = fallbackName;
-  document.getElementById("vision-status").textContent = "Manual fallback ready—adjust items below.";
+  document.getElementById("vision-status").textContent = "Manual fallback ready—calibrate box serving below.";
   document.getElementById("vision-error-actions").classList.add("hidden");
   document.getElementById("vision-title").value = fallbackName;
+  document.getElementById("vision-box-kcal").value = "290";
+  document.getElementById("vision-box-servings").value = "1";
+  document.getElementById("vision-override-total").value = "";
   document.getElementById("vision-builder").classList.remove("hidden");
   document.getElementById("vision-fix-drawer").classList.remove("hidden");
   renderVisionIngredients();
@@ -1193,20 +1246,28 @@ async function analyzePhotoDraft() {
     }
 
     const opts = data.swap_options || [];
+    const parsedIngs = (data.ingredients || []).map((i) => ({ ...i, qty: i.qty || 1 }));
     visionDraft = {
       title: data.title || "Meal",
       mealQty: 1,
-      ingredients: (data.ingredients || []).map((i) => ({ ...i, qty: i.qty || 1 })),
+      ingredients: parsedIngs.map((i) => ({ ...i })),
+      rawIngredients: parsedIngs.map((i) => ({ ...i })),
       micro_swap: data.micro_swap || "",
       saved: opts.length ? Math.max(...opts.map((o) => o.saved_calories || 0)) : (data.estimated_savings_next_time || 0),
       swap_options: opts,
       applied_labels: [],
+      overrideTotalKcal: null,
     };
 
     titleEl.textContent = visionDraft.title;
-    status.textContent = "Ready—tap Lock Meal or Fix Results.";
+    status.textContent = "Ready—calibrate box serving or tap Lock Meal.";
     document.getElementById("vision-title").value = visionDraft.title;
     document.getElementById("vision-meal-qty").textContent = "1×";
+    document.getElementById("vision-box-kcal").value = "";
+    document.getElementById("vision-box-servings").value = "1";
+    document.getElementById("vision-override-total").value = "";
+    document.getElementById("vision-calibration-note").textContent =
+      "Tip: Enter box kcal per serving (e.g. 290) and servings eaten (e.g. 0.5 or 2) to rescale macros.";
     document.getElementById("vision-swap").textContent = visionDraft.micro_swap ? `Next time: ${visionDraft.micro_swap}` : "";
 
     const candBox = document.getElementById("vision-candidates");
@@ -1231,8 +1292,84 @@ async function analyzePhotoDraft() {
   }
 }
 
+function applyVisionServingPreset(servings, label) {
+  document.getElementById("vision-box-servings").value = servings;
+  const boxKcal = parseFloat(document.getElementById("vision-box-kcal").value || "0");
+  if (boxKcal > 0) {
+    calibrateVisionFromBox();
+  } else {
+    visionDraft.mealQty = servings;
+    visionDraft.overrideTotalKcal = null;
+    document.getElementById("vision-meal-qty").textContent = `${servings}×`;
+    document.getElementById("vision-calibration-note").textContent = `Set to ${servings}× (${label}). Add kcal/serving to match your box.`;
+    renderVisionIngredients();
+  }
+}
+
+function calibrateVisionFromBox() {
+  const boxKcal = parseFloat(document.getElementById("vision-box-kcal").value || "0");
+  const servings = Math.max(0.25, parseFloat(document.getElementById("vision-box-servings").value || "1"));
+  if (!(boxKcal > 0)) return;
+
+  const baseSum = visionDraft.ingredients
+    .filter((i) => !i._swapLabel)
+    .reduce((acc, i) => acc + Math.max(0, Number(i.calories || 0) * Number(i.qty || 1)), 0);
+
+  const targetTotal = Math.round(boxKcal * servings);
+  if (baseSum > 0) {
+    const ratio = targetTotal / baseSum;
+    visionDraft.ingredients = visionDraft.ingredients.map((ing) => {
+      if (ing._swapLabel) return ing;
+      return {
+        ...ing,
+        calories: Math.max(0, Math.round(ing.calories * ratio)),
+        protein_g: Number((ing.protein_g * ratio).toFixed(1)),
+        carbs_g: Number((ing.carbs_g * ratio).toFixed(1)),
+        fat_g: Number((ing.fat_g * ratio).toFixed(1)),
+      };
+    });
+  }
+  visionDraft.mealQty = 1;
+  visionDraft.overrideTotalKcal = null;
+  document.getElementById("vision-override-total").value = "";
+  document.getElementById("vision-meal-qty").textContent = "1×";
+  document.getElementById("vision-calibration-note").textContent =
+    `Calibrated: ${boxKcal} kcal/serving × ${servings} servings = ${targetTotal} kcal.`;
+  renderVisionIngredients();
+}
+
+function applyVisionOverrideTotal(rawVal) {
+  const trimmed = (rawVal || "").trim();
+  if (trimmed === "") {
+    visionDraft.overrideTotalKcal = null;
+    renderVisionIngredients();
+    return;
+  }
+  const val = Math.max(0, parseInt(trimmed, 10) || 0);
+  visionDraft.overrideTotalKcal = val;
+  document.getElementById("vision-calibration-note").textContent = `Exact total override: ${val} kcal.`;
+  renderVisionIngredients();
+}
+
+function resetVisionCalibration() {
+  if (!visionDraft.rawIngredients || !visionDraft.rawIngredients.length) return;
+  visionDraft.ingredients = visionDraft.rawIngredients.map((i) => ({ ...i }));
+  visionDraft.applied_labels = [];
+  visionDraft.mealQty = 1;
+  visionDraft.overrideTotalKcal = null;
+  document.getElementById("vision-meal-qty").textContent = "1×";
+  document.getElementById("vision-box-kcal").value = "";
+  document.getElementById("vision-box-servings").value = "1";
+  document.getElementById("vision-override-total").value = "";
+  document.getElementById("vision-calibration-note").textContent = "Reset to original scan.";
+  renderVisionSwapButtons();
+  renderVisionIngredients();
+}
+
 function stepVisionMealQty(delta) {
   visionDraft.mealQty = Math.max(0.5, Number((visionDraft.mealQty + delta).toFixed(1)));
+  visionDraft.overrideTotalKcal = null;
+  document.getElementById("vision-override-total").value = "";
   document.getElementById("vision-meal-qty").textContent = `${visionDraft.mealQty}×`;
   renderVisionIngredients();
 }
@@ -1247,12 +1384,13 @@ function renderVisionSwapButtons() {
   (visionDraft.swap_options || []).slice(0, 3).forEach((o) => {
     const idx = visionDraft.applied_labels.indexOf(o.label);
     const active = idx !== -1;
+    const savedAbs = Math.abs(Number(o.saved_calories || 0));
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = `flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs ${
       active ? "border-rust bg-card text-ink" : "border-line bg-paper text-ink hover:border-rust"
     }`;
-    btn.innerHTML = `<div><span class="text-[10px] font-bold uppercase tracking-wider text-rust">${active ? "Applied" : (o.tier || "Swap")}</span> <strong class="text-ink">${o.label}</strong><div class="text-muted">${o.detail}</div></div><span class="font-extrabold text-olive tabular-nums">-${o.saved_calories} kcal</span>`;
+    btn.innerHTML = `<div><span class="text-[10px] font-bold uppercase tracking-wider text-rust">${active ? "Applied" : (o.tier || "Swap")}</span> <strong class="text-ink">${o.label}</strong><div class="text-muted">${o.detail}</div></div><span class="font-extrabold text-olive tabular-nums">-${savedAbs} kcal</span>`;
     btn.onclick = () => {
       if (active) {
         visionDraft.applied_labels.splice(idx, 1);
@@ -1261,7 +1399,7 @@ function renderVisionSwapButtons() {
         visionDraft.applied_labels.push(o.label);
         visionDraft.ingredients.push({
           name: `Swap: ${o.label}`, serving: "modifier", qty: 1,
-          calories: -Math.abs(Number(o.saved_calories || 0)),
+          calories: -savedAbs,
           protein_g: Number(o.protein_delta_g || 0), carbs_g: 0, fat_g: 0, _swapLabel: o.label,
         });
       }
@@ -1345,7 +1483,10 @@ function renderVisionIngredients() {
   });
 
   const mult = visionDraft.mealQty || 1;
-  document.getElementById("vision-total").textContent = `${Math.max(0, Math.round(kcal * mult))}`;
+  const computedTotal = Math.max(0, Math.round(kcal * mult));
+  const displayTotal = visionDraft.overrideTotalKcal !== null ? visionDraft.overrideTotalKcal : computedTotal;
+
+  document.getElementById("vision-total").textContent = `${displayTotal}`;
   document.getElementById("vision-carbs").textContent = `${Math.max(0, c * mult).toFixed(0)}g`;
   document.getElementById("vision-protein").textContent = `${Math.max(0, p * mult).toFixed(1)}g`;
   document.getElementById("vision-fat").textContent = `${Math.max(0, f * mult).toFixed(0)}g`;
@@ -1357,20 +1498,28 @@ async function lockVisionMeal() {
   const baseTitle = document.getElementById("vision-title").value || visionDraft.title;
   const finalTitle = mult === 1 ? baseTitle : `${baseTitle} (${mult}×)`;
 
+  const payload = {
+    title: finalTitle,
+    venue_name: document.getElementById("venue_name").value,
+    mode: document.getElementById("vision-mode").value,
+    meal_slot: currentSlot,
+    qty: 1,
+    micro_swap: visionDraft.micro_swap,
+    swap_options: visionDraft.swap_options,
+    saved_calories_next_time: visionDraft.saved,
+    ingredients: scaledIngredients,
+  };
+
+  if (visionDraft.overrideTotalKcal !== null) {
+    payload.ingredients = [];
+    payload.calories = visionDraft.overrideTotalKcal;
+    payload.protein_g = Number(document.getElementById("vision-protein").textContent.replace("g", "")) || 0;
+  }
+
   const res = await fetch("/log/custom", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      title: finalTitle,
-      venue_name: document.getElementById("venue_name").value,
-      mode: document.getElementById("vision-mode").value,
-      meal_slot: currentSlot,
-      qty: 1,
-      micro_swap: visionDraft.micro_swap,
-      swap_options: visionDraft.swap_options,
-      saved_calories_next_time: visionDraft.saved,
-      ingredients: scaledIngredients,
-    }),
+    body: JSON.stringify(payload),
   });
   const data = await res.json();
   if (res.ok && data.redirect) window.location.href = data.redirect;
