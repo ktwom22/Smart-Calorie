@@ -351,7 +351,7 @@
 
       <input id="manual-search" type="text" autocomplete="off"
              oninput="runPredictiveSearch(this.value, 'manual-results', 'manual-search-status', selectManualFood)"
-             placeholder="Search (e.g. chicken parm, breakfast burrito)…"
+             placeholder="Search (e.g. chicken parm, chocolate turtle)…"
              class="w-full rounded-xl border border-line bg-paper px-3.5 py-2 text-sm text-ink focus:border-rust focus:outline-none">
       <div id="manual-search-status" class="text-[11px] text-muted"></div>
       <div id="manual-results" class="divide-y divide-line overflow-hidden rounded-xl border border-line bg-paper"></div>
@@ -698,6 +698,7 @@
 <script>
 let searchTimer = null;
 let searchController = null;
+let searchSeq = 0;
 let selectedVisionFile = null;
 let manualBase = null;
 let manualAppliedSwap = null;
@@ -727,6 +728,7 @@ const LOCAL_PLATES_SEED = [
   { name: "Breakfast Burrito", serving: "1 burrito (eggs, cheese, tortilla)", calories: 490, protein_g: 24.0, carbs_g: 38.0, fat_g: 25.0, source: "plate" },
   { name: "Eggs, Bacon & Toast", serving: "2 eggs, 2 strips, 1 slice", calories: 340, protein_g: 21.0, carbs_g: 16.0, fat_g: 21.0, source: "plate" },
   { name: "Grilled Chicken Bowl", serving: "1 bowl (chicken, rice, greens)", calories: 520, protein_g: 44.0, carbs_g: 48.0, fat_g: 14.0, source: "plate" },
+  { name: "Chocolate Turtle Clusters (candy)", serving: "2 pieces (~55g)", calories: 270, protein_g: 4.0, carbs_g: 28.0, fat_g: 16.0, source: "plate" },
 ];
 
 const STARTER_COMPONENTS = {
@@ -779,9 +781,31 @@ function switchTab(name) {
   }
 }
 
+function scoreFoodMatch(item, query) {
+  const hay = `${item.name || ""} ${item.serving || ""}`.toLowerCase();
+  const tokens = (query || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return 0;
+  let score = 0;
+  for (const t of tokens) {
+    if (hay.includes(t)) score += 2;
+  }
+  if (/\bturtle\b/.test(hay) && !tokens.includes("turtle") && !tokens.includes("raw") && !tokens.includes("beans")) {
+    score -= 5;
+  }
+  return score;
+}
+
 function paintSearchRows(box, items, onPick, query) {
   box.innerHTML = "";
-  items.slice(0, 5).forEach((item) => {
+  const ranked = [...items]
+    .map((it) => ({ it, score: scoreFoodMatch(it, query) }))
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5)
+    .map((x) => x.it);
+
+  const list = ranked.length ? ranked : items.slice(0, 5);
+  list.forEach((item) => {
     const row = document.createElement("div");
     row.className = "flex items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-card";
 
@@ -792,7 +816,10 @@ function paintSearchRows(box, items, onPick, query) {
       ? `<span class="mr-1 rounded bg-card px-1.5 py-0.5 text-[9px] font-bold uppercase text-muted">${item.source}</span>`
       : "";
     pickBtn.innerHTML = `${badge}<strong class="text-ink">${item.name}</strong> <span class="text-muted">· ${item.serving}</span>`;
-    pickBtn.onclick = () => { onPick(item); box.innerHTML = ""; };
+    pickBtn.onclick = () => {
+      onPick(item);
+      box.innerHTML = "";
+    };
 
     const right = document.createElement("div");
     right.className = "flex shrink-0 items-center gap-2";
@@ -803,7 +830,10 @@ function paintSearchRows(box, items, onPick, query) {
       buildBtn.type = "button";
       buildBtn.textContent = "Build";
       buildBtn.className = "rounded border border-line bg-card px-1.5 py-0.5 text-[10px] font-bold uppercase text-ink hover:border-rust";
-      buildBtn.onclick = () => { box.innerHTML = ""; openCompositeBuilder(item.name); };
+      buildBtn.onclick = () => {
+        box.innerHTML = "";
+        openCompositeBuilder(item.name);
+      };
       right.appendChild(buildBtn);
     }
 
@@ -823,6 +853,7 @@ function runPredictiveSearch(query, boxId, statusId, onPick) {
   const box = document.getElementById(boxId);
   const status = document.getElementById(statusId);
   const q = (query || "").trim();
+  const seq = ++searchSeq;
 
   if (q.length < 2) {
     box.innerHTML = "";
@@ -830,12 +861,18 @@ function runPredictiveSearch(query, boxId, statusId, onPick) {
     return;
   }
 
-  const localMatches = LOCAL_PLATES_SEED.filter((it) => it.name.toLowerCase().includes(q.toLowerCase()));
+  const tokens = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const localMatches = LOCAL_PLATES_SEED.filter((it) => {
+    const hay = `${it.name} ${it.serving}`.toLowerCase();
+    return tokens.every((t) => hay.includes(t));
+  });
+
   if (localMatches.length) {
     paintSearchRows(box, localMatches, onPick, q);
     if (status) status.textContent = "";
-  } else if (status) {
-    status.textContent = "Searching…";
+  } else {
+    box.innerHTML = "";
+    if (status) status.textContent = "Searching…";
   }
 
   searchTimer = setTimeout(async () => {
@@ -843,19 +880,23 @@ function runPredictiveSearch(query, boxId, statusId, onPick) {
     try {
       const res = await fetch(`/api/foods/search?q=${encodeURIComponent(q)}`, { signal: searchController.signal });
       const data = await res.json();
+      if (seq !== searchSeq) return;
       if (!res.ok) {
         if (!localMatches.length && status) status.textContent = data.error || "Search failed—enter manually below.";
         return;
       }
-      const items = (data.items || []).slice(0, 5);
+      const items = data.items || [];
       if (!items.length) {
-        if (!localMatches.length && status) status.textContent = "No matches—tap Build plate or enter below.";
+        if (!localMatches.length) {
+          box.innerHTML = "";
+          if (status) status.textContent = "No matches—enter custom kcal below or tap Build plate.";
+        }
         return;
       }
       if (status) status.textContent = "";
       paintSearchRows(box, items, onPick, q);
     } catch (err) {
-      if (err.name !== "AbortError" && !localMatches.length && status) {
+      if (err.name !== "AbortError" && seq === searchSeq && !localMatches.length && status) {
         status.textContent = "Search error—enter manually below.";
       }
     }
